@@ -13,9 +13,9 @@ from typing import Any
 
 import pandas as pd
 
-from scfm_controlled_manipulations.evaluation.context import (
-    load_dataset_context,
-    load_model_context,
+from scfm_controlled_manipulations.evaluation.data import (
+    _as_dense_embedding,
+    read_h5ad_for_eval,
 )
 from scfm_controlled_manipulations.evaluation.metrics_trajectory import (
     compute_trajectory_reference_rows,
@@ -67,21 +67,6 @@ def run_evaluate_trajectory(cfg: dict[str, Any]) -> None:
         n_permutations,
     )
 
-    t0 = time.perf_counter()
-    dataset_ctx = load_dataset_context(results_dir, manip_dir)
-    logger.info(
-        "Reference obs loaded: n_cells=%d columns=%d (%.1fs)",
-        dataset_ctx.n_cells,
-        len(dataset_ctx.obs.columns),
-        time.perf_counter() - t0,
-    )
-    if trajectory_key not in dataset_ctx.obs.columns:
-        logger.warning(
-            "Trajectory column %r not found in reference obs; no trajectory metrics will be written",
-            trajectory_key,
-        )
-        return
-
     models_written = 0
     for model_index, model in enumerate(models, start=1):
         emb_path = embedding_path(embeddings_root, model, ref_id)
@@ -102,12 +87,32 @@ def run_evaluate_trajectory(cfg: dict[str, Any]) -> None:
             model,
         )
         t0 = time.perf_counter()
-        model_ctx = load_model_context(
-            embeddings_root, model, ref_id, target_obs=dataset_ctx.obs.index
+        ad_emb_ref = read_h5ad_for_eval(emb_path)
+        obs_df = ad_emb_ref.obs.copy()
+        logger.info(
+            "Model %s reference embedding loaded: n_cells=%d columns=%d",
+            model,
+            ad_emb_ref.n_obs,
+            len(obs_df.columns),
         )
+        if trajectory_key not in obs_df.columns:
+            logger.warning(
+                "Model %s: trajectory column %r not found in embedding obs; skipping",
+                model,
+                trajectory_key,
+            )
+            continue
+        emb_ref = _as_dense_embedding(ad_emb_ref.X)
+        coverage_extra = {
+            "n_cells_total": int(ad_emb_ref.n_obs),
+            "n_cells_used": int(ad_emb_ref.n_obs),
+            "cell_coverage": 1.0,
+            "missing_in_embedding": 0,
+            "extra_in_embedding": 0,
+        }
         rows = compute_trajectory_reference_rows(
-            mat=model_ctx.emb_ref,
-            obs_df=dataset_ctx.obs,
+            mat=emb_ref,
+            obs_df=obs_df,
             trajectory_key=trajectory_key,
             space_label="embedding_reference",
             dataset_id=dataset_id,
@@ -118,6 +123,7 @@ def run_evaluate_trajectory(cfg: dict[str, Any]) -> None:
             n_neighbors=n_neighbors,
             n_dcs=n_dcs,
             n_permutations=n_permutations,
+            extra=coverage_extra,
         )
         if not rows:
             logger.warning("Model %s: no trajectory rows produced; skipping CSV write", model)

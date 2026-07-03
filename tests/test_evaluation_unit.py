@@ -505,6 +505,61 @@ class EmbeddingAlignmentTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             dense_embedding_aligned_to_obs(adata, pd.Index(["a", "b", "c"]), label="emb")
 
+    def test_dense_embedding_aligned_to_obs_allows_extra_embedding_cells(self) -> None:
+        import anndata as ad
+
+        from scfm_controlled_manipulations.evaluation.data import (
+            dense_embedding_aligned_to_obs,
+        )
+
+        adata = ad.AnnData(
+            X=np.array([[1.0], [2.0], [3.0]], dtype=np.float32),
+            obs={"cell_id": ["a", "b", "c"]},
+        )
+        adata.obs_names = ["a", "b", "c"]
+        aligned = dense_embedding_aligned_to_obs(
+            adata,
+            pd.Index(["c", "a"]),
+            label="emb_ref",
+            allow_extra_cells=True,
+        )
+        np.testing.assert_allclose(aligned.ravel(), [3.0, 1.0])
+
+    def test_reference_embedding_obs_alignment_allows_small_gaps(self) -> None:
+        from scfm_controlled_manipulations.evaluation.data import (
+            reference_embedding_obs_alignment,
+        )
+
+        reference_obs = pd.Index([f"c{i}" for i in range(10)])
+        embedding_obs = pd.Index([f"c{i}" for i in range(8)])
+        alignment = reference_embedding_obs_alignment(
+            reference_obs,
+            embedding_obs,
+            reference_label="target_obs",
+            embedding_label="emb_ref",
+            min_cell_coverage=0.99,
+            max_missing_cells=10,
+        )
+        self.assertEqual(len(alignment.shared_obs), 8)
+        self.assertEqual(len(alignment.missing_in_candidate), 2)
+
+    def test_reference_embedding_obs_alignment_rejects_large_gaps(self) -> None:
+        from scfm_controlled_manipulations.evaluation.data import (
+            reference_embedding_obs_alignment,
+        )
+
+        reference_obs = pd.Index([f"c{i}" for i in range(100)])
+        embedding_obs = pd.Index([f"c{i}" for i in range(50)])
+        with self.assertRaises(ValueError):
+            reference_embedding_obs_alignment(
+                reference_obs,
+                embedding_obs,
+                reference_label="target_obs",
+                embedding_label="emb_ref",
+                min_cell_coverage=0.99,
+                max_missing_cells=10,
+            )
+
 
 class DistributionSummaryTest(unittest.TestCase):
     def test_known_array_quantiles(self) -> None:
@@ -760,6 +815,46 @@ class RunEvaluateScibTest(unittest.TestCase):
             self.assertIn("bio_conservation_metrics", categories)
             self.assertIn("batch_correction_metrics", categories)
 
+    def test_run_evaluate_scib_uses_embedding_obs_directly(self) -> None:
+        import sys
+
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+
+        from scripts.benchmark_eval import setup_fixture
+
+        from scfm_controlled_manipulations.evaluation.run_scib import run_evaluate_scib
+        from scfm_controlled_manipulations.io import evaluation_scib_metrics_csv_path
+
+        config_path = root / "configs" / "experiments" / "atlases.yaml"
+        if not config_path.exists():
+            config_path = root / "configs" / "default.yaml"
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_root = Path(tmp)
+            run_cfg = setup_fixture(
+                fixture_root,
+                n_cells=80,
+                n_genes=120,
+                emb_dim=12,
+                n_cell_types=3,
+                n_batches=2,
+                config_path=config_path,
+                models=["pca"],
+                max_interventions=1,
+            )
+            emb_path = embedding_path(run_cfg["embeddings_root"], "pca", "reference")
+            ad_emb = ad.read_h5ad(emb_path)
+            ad_emb = ad_emb[ad_emb.obs_names[:-1]].copy()
+            ad_emb.write_h5ad(emb_path)
+
+            run_evaluate_scib(run_cfg)
+            df = pd.read_csv(evaluation_scib_metrics_csv_path(run_cfg["results_dir"], "pca"))
+            self.assertEqual(set(df["n_cells_total"]), {79})
+            self.assertEqual(set(df["n_cells_used"]), {79})
+            self.assertEqual(set(df["missing_in_embedding"]), {0})
+            self.assertTrue(np.allclose(df["cell_coverage"].astype(float), 1.0))
+
 
 class TrajectoryMetricsTest(unittest.TestCase):
     def test_trajectory_rows_include_observed_and_null_summary(self) -> None:
@@ -838,18 +933,14 @@ class RunEvaluateTrajectoryTest(unittest.TestCase):
             run_cfg["evaluation"]["trajectory_n_dcs"] = 3
             run_cfg["evaluation"]["trajectory_n_permutations"] = 2
 
-            ref_path = Path(run_cfg["results_dir"]) / "manipulations" / "reference.h5ad"
-            ad_ref = ad.read_h5ad(ref_path)
-            trajectory = np.repeat(np.arange(3), ad_ref.n_obs // 3)
-            if trajectory.size < ad_ref.n_obs:
-                trajectory = np.concatenate(
-                    [trajectory, np.full(ad_ref.n_obs - trajectory.size, trajectory[-1])]
-                )
-            ad_ref.obs["trajectory"] = trajectory
-            ad_ref.write_h5ad(ref_path)
-
             emb_path = embedding_path(run_cfg["embeddings_root"], "pca", "reference")
             ad_emb = ad.read_h5ad(emb_path)
+            trajectory = np.repeat(np.arange(3), ad_emb.n_obs // 3)
+            if trajectory.size < ad_emb.n_obs:
+                trajectory = np.concatenate(
+                    [trajectory, np.full(ad_emb.n_obs - trajectory.size, trajectory[-1])]
+                )
+            ad_emb.obs["trajectory"] = trajectory
             ad_emb.X = np.column_stack(
                 [
                     np.linspace(0.0, 1.0, ad_emb.n_obs),
@@ -938,6 +1029,46 @@ class ReferenceBenchmarksScriptTest(unittest.TestCase):
         self.assertEqual(cfg["evaluation"]["dataset_id"], "emt")
         self.assertFalse(cfg["evaluation"]["scib_enable_bio"])
         self.assertTrue(cfg["evaluation"]["scib_enable_batch"])
+
+    def test_missing_reference_outputs_skips_existing_metric_csvs(self) -> None:
+        import sys
+
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+
+        from scripts.run_reference_benchmarks import (
+            DatasetBenchmarkTask,
+            missing_reference_outputs,
+        )
+
+        from scfm_controlled_manipulations.io import (
+            evaluation_scib_metrics_csv_path,
+            evaluation_trajectory_metrics_csv_path,
+        )
+
+        task = DatasetBenchmarkTask(
+            dataset_name="emt",
+            cell_type_task=True,
+            batch_task=False,
+            trajectory_task=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp)
+            scib_done = evaluation_scib_metrics_csv_path(results_dir, "pca")
+            scib_done.parent.mkdir(parents=True)
+            scib_done.write_text("done\n", encoding="utf-8")
+            traj_done = evaluation_trajectory_metrics_csv_path(results_dir, "scgpt")
+            traj_done.write_text("done\n", encoding="utf-8")
+
+            scib_models, trajectory_models = missing_reference_outputs(
+                results_dir=results_dir,
+                models=["pca", "scgpt"],
+                task=task,
+            )
+
+        self.assertEqual(scib_models, ["scgpt"])
+        self.assertEqual(trajectory_models, ["pca"])
 
 
 if __name__ == "__main__":

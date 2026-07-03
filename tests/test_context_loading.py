@@ -122,6 +122,70 @@ class ContextLoadingTest(unittest.TestCase):
             self.assertFalse(bundle.uses_full_reference)
             self.assertEqual(bundle.obs.index.tolist(), subset_obs_names)
 
+    def test_load_model_context_subsets_reference_within_threshold(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            iid, obs_names = self._write_fixture(root)
+            dataset_ctx = load_dataset_context(root / "results")
+            subset_obs = obs_names[:-1]
+            for fname in ("pca_reference.h5ad", f"pca_{iid}.h5ad"):
+                emb_path = root / "embeddings" / "pca" / fname
+                ad_emb = ad.read_h5ad(emb_path)
+                ad_emb = ad_emb[subset_obs].copy()
+                ad_emb.write_h5ad(emb_path)
+
+            model_ctx = load_model_context(
+                root / "embeddings",
+                "pca",
+                "reference",
+                target_obs=dataset_ctx.obs.index,
+                min_cell_coverage=0.99,
+                max_missing_cells=10,
+            )
+            self.assertEqual(model_ctx.emb_ref.shape, (7, 3))
+            self.assertEqual(model_ctx.reference_obs.tolist(), subset_obs)
+            bundle = load_intervention_bundle(
+                dataset_ctx=dataset_ctx,
+                model_ctx=model_ctx,
+                results_dir=root / "results",
+                embeddings_root=root / "embeddings",
+                model="pca",
+                intervention_id=iid,
+            )
+            self.assertEqual(bundle.emb_ref.shape, (7, 3))
+            self.assertEqual(bundle.emb_man.shape, (7, 3))
+
+    def test_load_intervention_bundle_drops_extra_manipulation_cells(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            iid, obs_names = self._write_fixture(root)
+            dataset_ctx = load_dataset_context(root / "results")
+            subset_obs = obs_names[:-1]
+            emb_path = root / "embeddings" / "pca" / "pca_reference.h5ad"
+            ad_emb_ref = ad.read_h5ad(emb_path)
+            ad_emb_ref = ad_emb_ref[subset_obs].copy()
+            ad_emb_ref.write_h5ad(emb_path)
+
+            model_ctx = load_model_context(
+                root / "embeddings",
+                "pca",
+                "reference",
+                target_obs=dataset_ctx.obs.index,
+                min_cell_coverage=0.99,
+                max_missing_cells=10,
+            )
+            bundle = load_intervention_bundle(
+                dataset_ctx=dataset_ctx,
+                model_ctx=model_ctx,
+                results_dir=root / "results",
+                embeddings_root=root / "embeddings",
+                model="pca",
+                intervention_id=iid,
+            )
+            self.assertEqual(bundle.emb_ref.shape, (7, 3))
+            self.assertEqual(bundle.emb_man.shape, (7, 3))
+            self.assertFalse(bundle.uses_full_reference)
+
 
 if __name__ == "__main__":
     unittest.main()

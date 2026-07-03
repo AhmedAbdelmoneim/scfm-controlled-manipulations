@@ -178,6 +178,7 @@ def compute_trajectory_reference_rows(
     n_neighbors: int,
     n_dcs: int,
     n_permutations: int,
+    extra: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Compute reference-only trajectory metric rows for one model embedding."""
     if trajectory_key not in obs_df.columns:
@@ -223,6 +224,8 @@ def compute_trajectory_reference_rows(
         "n_permutations": int(n_permutations),
         "n_cells_total": int(obs_df.shape[0]),
     }
+    if extra:
+        common_extra.update(extra)
     return [
         make_metric_row(
             dataset_id=dataset_id,

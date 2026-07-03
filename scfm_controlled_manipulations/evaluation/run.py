@@ -64,6 +64,8 @@ DEFAULT_EVALUATION: dict[str, Any] = {
     "trajectory_n_neighbors": 15,
     "trajectory_n_dcs": 10,
     "trajectory_n_permutations": 10,
+    "reference_min_cell_coverage": 0.99,
+    "max_missing_reference_cells": 10,
 }
 
 
@@ -126,6 +128,14 @@ def validate_evaluation_config(ev: dict[str, Any]) -> dict[str, Any]:
     if trajectory_n_permutations < 0:
         raise ValueError("evaluation.trajectory_n_permutations must be >= 0")
     validated["trajectory_n_permutations"] = trajectory_n_permutations
+    min_cell_coverage = float(validated.get("reference_min_cell_coverage", 1.0))
+    if not 0.0 < min_cell_coverage <= 1.0:
+        raise ValueError("evaluation.reference_min_cell_coverage must be in (0, 1]")
+    validated["reference_min_cell_coverage"] = min_cell_coverage
+    max_missing_cells = int(validated.get("max_missing_reference_cells", 0))
+    if max_missing_cells < 0:
+        raise ValueError("evaluation.max_missing_reference_cells must be >= 0")
+    validated["max_missing_reference_cells"] = max_missing_cells
     dist_corr_sub = validated.get("distance_correlation_subsample_n")
     if dist_corr_sub is None:
         validated["distance_correlation_subsample_n"] = validated[
@@ -250,6 +260,8 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
         int(pairwise_max_raw) if pairwise_max_raw is not None else None
     )
     distance_correlation_subsample_n = int(ev["distance_correlation_subsample_n"])
+    min_cell_coverage = float(ev["reference_min_cell_coverage"])
+    max_missing_cells = int(ev["max_missing_reference_cells"])
 
     total_jobs = sum(
         len(
@@ -303,118 +315,60 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
     )
 
     completed_jobs = 0
+    failed_models: list[str] = []
 
     for model_index, model in enumerate(models, start=1):
-        model_started = time.perf_counter()
-        planned = _planned_interventions(
-            specs,
-            ref_id=ref_id,
-            results_dir=results_dir,
-            manip_dir=manip_dir,
-            embeddings_root=embeddings_root,
-            model=model,
-        )
-        n_planned = len(planned)
-        n_non_ref = sum(
-            1
-            for spec in specs
-            if intervention_id(str(spec["name"]), dict(spec.get("kwargs") or {})) != ref_id
-        )
-        logger.info(
-            "Model %d/%d %s: %d interventions to evaluate (%d skipped without embeddings)",
-            model_index,
-            len(models),
-            model,
-            n_planned,
-            n_non_ref - n_planned,
-        )
-
-        tasks = [
-            InterventionTask(int_index=idx, name=name, intervention_id=iid, n_planned=n_planned)
-            for idx, (name, iid, _spec) in enumerate(planned, start=1)
-        ]
-        frames: list[pd.DataFrame] = []
-
-        if n_planned == 0:
-            logger.warning("No interventions to evaluate for model %s; skipping", model)
-            continue
-
-        ref_embedding_path = embedding_path(embeddings_root, model, ref_id)
-        if not ref_embedding_path.is_file():
-            logger.warning(
-                "Reference embedding missing for model %s; skipping model for dataset %s: %s",
-                model,
-                dataset_id,
-                ref_embedding_path,
-            )
-            continue
-
-        logger.info("Preparing shared reference context for model %s", model)
-        t0 = time.perf_counter()
-        shared = build_shared_context(
-            dataset_ctx=dataset_ctx,
-            results_dir=results_dir,
-            embeddings_root=embeddings_root,
-            model=model,
-            ref_id=ref_id,
-            dataset_id=dataset_id,
-            seed=seed,
-            k_values=k_values,
-            distance_metrics=distance_metrics,
-            leiden_resolutions=leiden_resolutions,
-            cache_path=cache_path,
-            stats_shift_pairwise_cell_subsample_n=stats_shift_pairwise_cell_subsample_n,
-            stats_shift_pairwise_max_pairs=stats_shift_pairwise_max_pairs,
-            distance_correlation_subsample_n=distance_correlation_subsample_n,
-        )
-        logger.info(
-            "Reference context ready (%.1fs; Leiden cache=%d; stats cache=%s)",
-            time.perf_counter() - t0,
-            len(shared.model_ctx.leiden_cache),
-            shared.model_ctx.ref_stats_cache is not None,
-        )
-
-        pool_workers = min(evaluation_workers, n_planned)
-        bootstrap_path: Path | None = None
-        if pool_workers > 1:
-            fingerprint = worker_bootstrap_fingerprint(
-                dataset_id=dataset_id,
+        try:
+            model_started = time.perf_counter()
+            planned = _planned_interventions(
+                specs,
+                ref_id=ref_id,
+                results_dir=results_dir,
+                manip_dir=manip_dir,
+                embeddings_root=embeddings_root,
                 model=model,
-                seed=seed,
-                k_values=k_values,
-                distance_metrics=distance_metrics,
-                leiden_resolutions=leiden_resolutions,
-                distance_correlation_subsample_n=distance_correlation_subsample_n,
             )
-            bootstrap_path = worker_bootstrap_path(
-                cache_path, model=model, fingerprint=fingerprint
+            n_planned = len(planned)
+            n_non_ref = sum(
+                1
+                for spec in specs
+                if intervention_id(str(spec["name"]), dict(spec.get("kwargs") or {})) != ref_id
             )
-            write_worker_bootstrap(bootstrap_path, shared)
-
-        if pool_workers <= 1:
-            install_shared_context(shared)
-            for task in tasks:
-                job_frames = run_intervention_task(task)
-                if job_frames:
-                    frames.extend(job_frames)
-                    completed_jobs += 1
-                    _log_job_progress(
-                        completed_jobs=completed_jobs,
-                        total_jobs=total_jobs,
-                        run_started=run_started,
-                    )
-        else:
             logger.info(
-                "Running %d interventions with %d process workers (mp=%s)",
+                "Model %d/%d %s: %d interventions to evaluate (%d skipped without embeddings)",
+                model_index,
+                len(models),
+                model,
                 n_planned,
-                pool_workers,
-                mp_method,
+                n_non_ref - n_planned,
             )
-            mp_ctx = mp.get_context("spawn")
-            payload = SharedEvalPayload(
-                results_dir=str(results_dir),
-                manipulations_dir=str(manip_dir),
-                embeddings_root=str(embeddings_root),
+
+            tasks = [
+                InterventionTask(int_index=idx, name=name, intervention_id=iid, n_planned=n_planned)
+                for idx, (name, iid, _spec) in enumerate(planned, start=1)
+            ]
+            frames: list[pd.DataFrame] = []
+
+            if n_planned == 0:
+                logger.warning("No interventions to evaluate for model %s; skipping", model)
+                continue
+
+            ref_embedding_path = embedding_path(embeddings_root, model, ref_id)
+            if not ref_embedding_path.is_file():
+                logger.warning(
+                    "Reference embedding missing for model %s; skipping model for dataset %s: %s",
+                    model,
+                    dataset_id,
+                    ref_embedding_path,
+                )
+                continue
+
+            logger.info("Preparing shared reference context for model %s", model)
+            t0 = time.perf_counter()
+            shared = build_shared_context(
+                dataset_ctx=dataset_ctx,
+                results_dir=results_dir,
+                embeddings_root=embeddings_root,
                 model=model,
                 ref_id=ref_id,
                 dataset_id=dataset_id,
@@ -422,25 +376,50 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                 k_values=k_values,
                 distance_metrics=distance_metrics,
                 leiden_resolutions=leiden_resolutions,
-                cache_path=str(cache_path),
+                cache_path=cache_path,
                 stats_shift_pairwise_cell_subsample_n=stats_shift_pairwise_cell_subsample_n,
                 stats_shift_pairwise_max_pairs=stats_shift_pairwise_max_pairs,
                 distance_correlation_subsample_n=distance_correlation_subsample_n,
-                bootstrap_path=str(bootstrap_path) if bootstrap_path is not None else None,
-                worker_threads=evaluation_worker_threads,
+                min_cell_coverage=min_cell_coverage,
+                max_missing_cells=max_missing_cells,
             )
-            executor_kwargs = {
-                "max_workers": pool_workers,
-                "mp_context": mp_ctx,
-                "initializer": worker_initializer_spawn,
-                "initargs": (payload,),
-            }
+            logger.info(
+                "Reference context ready (%.1fs; Leiden cache=%d; stats cache=%s)",
+                time.perf_counter() - t0,
+                len(shared.model_ctx.leiden_cache),
+                shared.model_ctx.ref_stats_cache is not None,
+            )
 
-            with ProcessPoolExecutor(**executor_kwargs) as pool:
-                futures = {pool.submit(run_intervention_task, task): task for task in tasks}
-                for future in as_completed(futures):
-                    task = futures[future]
-                    job_frames = future.result()
+            pool_workers = min(evaluation_workers, n_planned)
+            bootstrap_path: Path | None = None
+            if pool_workers > 1:
+                fingerprint = worker_bootstrap_fingerprint(
+                    dataset_id=dataset_id,
+                    model=model,
+                    seed=seed,
+                    k_values=k_values,
+                    distance_metrics=distance_metrics,
+                    leiden_resolutions=leiden_resolutions,
+                    distance_correlation_subsample_n=distance_correlation_subsample_n,
+                )
+                bootstrap_path = worker_bootstrap_path(
+                    cache_path, model=model, fingerprint=fingerprint
+                )
+                write_worker_bootstrap(bootstrap_path, shared)
+
+            if pool_workers <= 1:
+                install_shared_context(shared)
+                for task in tasks:
+                    try:
+                        job_frames = run_intervention_task(task)
+                    except Exception:
+                        logger.exception(
+                            "Intervention %s failed for model %s on dataset %s; skipping",
+                            task.intervention_id,
+                            model,
+                            dataset_id,
+                        )
+                        continue
                     if job_frames:
                         frames.extend(job_frames)
                         completed_jobs += 1
@@ -448,30 +427,102 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                             completed_jobs=completed_jobs,
                             total_jobs=total_jobs,
                             run_started=run_started,
-                            int_index=task.int_index,
-                            n_planned=n_planned,
-                            iid=task.intervention_id,
                         )
+            else:
+                logger.info(
+                    "Running %d interventions with %d process workers (mp=%s)",
+                    n_planned,
+                    pool_workers,
+                    mp_method,
+                )
+                mp_ctx = mp.get_context("spawn")
+                payload = SharedEvalPayload(
+                    results_dir=str(results_dir),
+                    manipulations_dir=str(manip_dir),
+                    embeddings_root=str(embeddings_root),
+                    model=model,
+                    ref_id=ref_id,
+                    dataset_id=dataset_id,
+                    seed=seed,
+                    k_values=k_values,
+                    distance_metrics=distance_metrics,
+                    leiden_resolutions=leiden_resolutions,
+                    cache_path=str(cache_path),
+                    stats_shift_pairwise_cell_subsample_n=stats_shift_pairwise_cell_subsample_n,
+                    stats_shift_pairwise_max_pairs=stats_shift_pairwise_max_pairs,
+                    distance_correlation_subsample_n=distance_correlation_subsample_n,
+                    min_cell_coverage=min_cell_coverage,
+                    max_missing_cells=max_missing_cells,
+                    bootstrap_path=str(bootstrap_path) if bootstrap_path is not None else None,
+                    worker_threads=evaluation_worker_threads,
+                )
+                executor_kwargs = {
+                    "max_workers": pool_workers,
+                    "mp_context": mp_ctx,
+                    "initializer": worker_initializer_spawn,
+                    "initargs": (payload,),
+                }
 
-        install_shared_context(None)
+                with ProcessPoolExecutor(**executor_kwargs) as pool:
+                    futures = {pool.submit(run_intervention_task, task): task for task in tasks}
+                    for future in as_completed(futures):
+                        task = futures[future]
+                        try:
+                            job_frames = future.result()
+                        except Exception:
+                            logger.exception(
+                                "Intervention %s failed for model %s on dataset %s; skipping",
+                                task.intervention_id,
+                                model,
+                                dataset_id,
+                            )
+                            continue
+                        if job_frames:
+                            frames.extend(job_frames)
+                            completed_jobs += 1
+                            _log_job_progress(
+                                completed_jobs=completed_jobs,
+                                total_jobs=total_jobs,
+                                run_started=run_started,
+                                int_index=task.int_index,
+                                n_planned=n_planned,
+                                iid=task.intervention_id,
+                            )
 
-        if not frames:
-            logger.warning("No evaluation rows for model %s", model)
-            continue
+            install_shared_context(None)
 
-        t0 = time.perf_counter()
-        out_df = pd.concat(frames, ignore_index=True)
-        out_path = evaluation_metrics_csv_path(results_dir, model)
-        out_df.to_csv(out_path, index=False)
-        logger.info(
-            "Model %s finished: wrote %d rows to %s (concat/write %.1fs; model total %.1f min; "
-            "Leiden ref cache=%d)",
-            model,
-            len(out_df),
-            out_path,
-            time.perf_counter() - t0,
-            (time.perf_counter() - model_started) / 60.0,
-            len(shared.model_ctx.leiden_cache),
+            if not frames:
+                logger.warning("No evaluation rows for model %s", model)
+                continue
+
+            t0 = time.perf_counter()
+            out_df = pd.concat(frames, ignore_index=True)
+            out_path = evaluation_metrics_csv_path(results_dir, model)
+            out_df.to_csv(out_path, index=False)
+            logger.info(
+                "Model %s finished: wrote %d rows to %s (concat/write %.1fs; model total %.1f min; "
+                "Leiden ref cache=%d)",
+                model,
+                len(out_df),
+                out_path,
+                time.perf_counter() - t0,
+                (time.perf_counter() - model_started) / 60.0,
+                len(shared.model_ctx.leiden_cache),
+            )
+        except Exception:
+            failed_models.append(model)
+            logger.exception(
+                "Model %s failed for dataset %s; skipping and continuing with next model",
+                model,
+                dataset_id,
+            )
+            install_shared_context(None)
+
+    if failed_models:
+        logger.warning(
+            "Evaluate run for dataset_id=%s completed with model failures: %s",
+            dataset_id,
+            ", ".join(failed_models),
         )
 
     logger.info(

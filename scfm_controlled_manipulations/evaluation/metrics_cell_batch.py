@@ -221,6 +221,7 @@ def _benchmarker_to_rows(
     seed: int,
     n_cells: int,
     embedding_key: str = "embedding",
+    extra: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for metric_name, row in results.iterrows():
@@ -245,6 +246,7 @@ def _benchmarker_to_rows(
                 summary=scalar_summary(value_f),
                 n_cells=n_cells,
                 seed=seed,
+                extra=extra,
             )
         )
     return rows
@@ -267,6 +269,7 @@ def _run_benchmarker_rows(
     n_jobs: int,
     enable_bio: bool = True,
     enable_batch: bool = True,
+    extra: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     if not enable_bio and not enable_batch:
         return []
@@ -301,6 +304,7 @@ def _run_benchmarker_rows(
         space_label=space_label,
         seed=seed,
         n_cells=n_cells,
+        extra=extra,
     )
 
 
@@ -321,6 +325,7 @@ def compute_cell_batch_reference_rows(
     n_jobs: int = 1,
     enable_bio: bool = True,
     enable_batch: bool = True,
+    extra: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Benchmarker metrics for reference embedding only."""
     (
@@ -363,4 +368,5 @@ def compute_cell_batch_reference_rows(
         n_jobs=n_jobs,
         enable_bio=metric_enable_bio,
         enable_batch=metric_enable_batch,
+        extra=extra,
     )

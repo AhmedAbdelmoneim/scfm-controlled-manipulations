@@ -76,6 +76,8 @@ class SharedEvalPayload:
     stats_shift_pairwise_cell_subsample_n: int
     stats_shift_pairwise_max_pairs: int | None
     distance_correlation_subsample_n: int
+    min_cell_coverage: float = 1.0
+    max_missing_cells: int = 0
     bootstrap_path: str | None = None
     worker_threads: int = 1
 
@@ -174,9 +176,16 @@ def build_shared_context(
     stats_shift_pairwise_cell_subsample_n: int,
     stats_shift_pairwise_max_pairs: int | None,
     distance_correlation_subsample_n: int,
+    min_cell_coverage: float = 1.0,
+    max_missing_cells: int = 0,
 ) -> SharedEvalContext:
     model_ctx = load_model_context(
-        embeddings_root, model, ref_id, target_obs=dataset_ctx.obs.index
+        embeddings_root,
+        model,
+        ref_id,
+        target_obs=dataset_ctx.obs.index,
+        min_cell_coverage=min_cell_coverage,
+        max_missing_cells=max_missing_cells,
     )
     # Leiden uses scanpy/pynndescent/numba (must stay at 1 thread after process init).
     apply_thread_limits(threads_per_process=1)
@@ -244,6 +253,8 @@ def worker_initializer_spawn(payload: SharedEvalPayload) -> None:
         stats_shift_pairwise_cell_subsample_n=payload.stats_shift_pairwise_cell_subsample_n,
         stats_shift_pairwise_max_pairs=payload.stats_shift_pairwise_max_pairs,
         distance_correlation_subsample_n=payload.distance_correlation_subsample_n,
+        min_cell_coverage=payload.min_cell_coverage,
+        max_missing_cells=payload.max_missing_cells,
     )
     install_shared_context(shared)
 

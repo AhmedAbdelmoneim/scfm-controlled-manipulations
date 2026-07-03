@@ -67,4 +67,8 @@ evaluation:
   trajectory_n_neighbors: 15
   trajectory_n_dcs: 10
   trajectory_n_permutations: 10
+  # ``make evaluate`` only: allow reference/manipulation alignment when a few cells are absent
+  # from a model's reference embedding (subset to shared cells). Pass if either limit is met.
+  reference_min_cell_coverage: 0.99
+  max_missing_reference_cells: 10
   distance_correlation_subsample_n: null
