@@ -1,0 +1,24 @@
+{
+  "dataset_id": "cellxgene__D13__9ba03780-4b13-44bc-a7d3-ce532ea0a856__tabula_sapiens_stomach",
+  "source_dir": "/tmp/dashboard_bundle_staging/cellxgene__D13__9ba03780-4b13-44bc-a7d3-ce532ea0a856__tabula_sapiens_stomach",
+  "exported_at": "2026-07-10T03:17:02.583118+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3348,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1783470526375198015,
+    "pca_metrics.csv": 1782848172337220030,
+    "scconcept_metrics.csv": 1783470648154866447,
+    "scfoundation_metrics.csv": 1783457388501323261,
+    "scgpt_metrics.csv": 1783456709643972267,
+    "scimilarity_metrics.csv": 1782779883764134585
+  }
+}

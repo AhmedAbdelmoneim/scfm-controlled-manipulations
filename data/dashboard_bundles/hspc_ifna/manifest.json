@@ -1,0 +1,30 @@
+{
+  "dataset_id": "hspc_ifna",
+  "source_dir": "/tmp/dashboard_bundle_staging/hspc_ifna",
+  "exported_at": "2026-07-10T03:17:29.494230+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3360,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1783514162938767776,
+    "geneformer_trajectory_metrics.csv": 1782785491327932558,
+    "pca_metrics.csv": 1782849777774207754,
+    "pca_trajectory_metrics.csv": 1782785480062778172,
+    "scconcept_metrics.csv": 1782849981028987653,
+    "scconcept_trajectory_metrics.csv": 1782785515521264123,
+    "scfoundation_metrics.csv": 1783514877067609148,
+    "scfoundation_trajectory_metrics.csv": 1783539029595122042,
+    "scgpt_metrics.csv": 1783523919841530394,
+    "scgpt_trajectory_metrics.csv": 1783539694563266694,
+    "scimilarity_metrics.csv": 1783514942953516784,
+    "scimilarity_trajectory_metrics.csv": 1782785500976064781
+  }
+}

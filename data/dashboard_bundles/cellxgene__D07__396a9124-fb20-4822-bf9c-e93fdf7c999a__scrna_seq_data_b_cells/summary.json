@@ -1,0 +1,9 @@
+{
+  "dataset_id": "cellxgene__D07__396a9124-fb20-4822-bf9c-e93fdf7c999a__scrna_seq_data_b_cells",
+  "n_cells": 5000,
+  "n_genes": 19690,
+  "n_cell_types": 5,
+  "n_batches": 156,
+  "cell_type_column": "cell_type",
+  "batch_column": "batch"
+}

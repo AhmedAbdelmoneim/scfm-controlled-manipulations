@@ -1,0 +1,8 @@
+{
+  "dataset_id": "dynverse__D14__human-embryos_petropoulos",
+  "n_cells": 1289,
+  "n_genes": 6383,
+  "n_cell_types": 5,
+  "n_batches": 0,
+  "cell_type_column": "cell_type"
+}

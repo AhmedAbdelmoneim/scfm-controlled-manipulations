@@ -344,7 +344,9 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
             )
 
             tasks = [
-                InterventionTask(int_index=idx, name=name, intervention_id=iid, n_planned=n_planned)
+                InterventionTask(
+                    int_index=idx, name=name, intervention_id=iid, n_planned=n_planned
+                )
                 for idx, (name, iid, _spec) in enumerate(planned, start=1)
             ]
             frames: list[pd.DataFrame] = []

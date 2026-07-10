@@ -1,0 +1,9 @@
+{
+  "dataset_id": "cellxgene__D13__9ba03780-4b13-44bc-a7d3-ce532ea0a856__tabula_sapiens_stomach",
+  "n_cells": 5000,
+  "n_genes": 20017,
+  "n_cell_types": 20,
+  "n_batches": 12,
+  "cell_type_column": "cell_type",
+  "batch_column": "batch"
+}

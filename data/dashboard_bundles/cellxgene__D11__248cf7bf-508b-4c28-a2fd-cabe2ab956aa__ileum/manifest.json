@@ -1,0 +1,24 @@
+{
+  "dataset_id": "cellxgene__D11__248cf7bf-508b-4c28-a2fd-cabe2ab956aa__ileum",
+  "source_dir": "/tmp/dashboard_bundle_staging/cellxgene__D11__248cf7bf-508b-4c28-a2fd-cabe2ab956aa__ileum",
+  "exported_at": "2026-07-10T03:16:52.116395+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3348,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782776821394215820,
+    "pca_metrics.csv": 1782776738838089551,
+    "scconcept_metrics.csv": 1782777718058483013,
+    "scfoundation_metrics.csv": 1782777528847894440,
+    "scgpt_metrics.csv": 1783453238363141756,
+    "scimilarity_metrics.csv": 1782777595759809854
+  }
+}

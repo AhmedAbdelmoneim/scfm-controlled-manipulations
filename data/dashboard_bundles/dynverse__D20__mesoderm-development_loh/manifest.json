@@ -1,0 +1,30 @@
+{
+  "dataset_id": "dynverse__D20__mesoderm-development_loh",
+  "source_dir": "/tmp/dashboard_bundle_staging/dynverse__D20__mesoderm-development_loh",
+  "exported_at": "2026-07-10T03:17:16.503499+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3360,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782780986085228962,
+    "geneformer_trajectory_metrics.csv": 1782759636518376424,
+    "pca_metrics.csv": 1782780926957419262,
+    "pca_trajectory_metrics.csv": 1782759635380360783,
+    "scconcept_metrics.csv": 1783514595495729508,
+    "scconcept_trajectory_metrics.csv": 1782759638688406279,
+    "scfoundation_metrics.csv": 1783514525618766426,
+    "scfoundation_trajectory_metrics.csv": 1782759637563390808,
+    "scgpt_metrics.csv": 1782780956907829405,
+    "scgpt_trajectory_metrics.csv": 1782759635993369212,
+    "scimilarity_metrics.csv": 1783514560935253177,
+    "scimilarity_trajectory_metrics.csv": 1782759638099398183
+  }
+}

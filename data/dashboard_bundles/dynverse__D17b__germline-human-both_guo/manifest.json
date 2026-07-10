@@ -1,0 +1,30 @@
+{
+  "dataset_id": "dynverse__D17b__germline-human-both_guo",
+  "source_dir": "/tmp/dashboard_bundle_staging/dynverse__D17b__germline-human-both_guo",
+  "exported_at": "2026-07-10T03:17:14.766005+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3360,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782780652755664557,
+    "geneformer_trajectory_metrics.csv": 1782759632932327116,
+    "pca_metrics.csv": 1782780595813884834,
+    "pca_trajectory_metrics.csv": 1782759631937313427,
+    "scconcept_metrics.csv": 1783514308945780124,
+    "scconcept_trajectory_metrics.csv": 1782759634594349975,
+    "scfoundation_metrics.csv": 1782780686757130143,
+    "scfoundation_trajectory_metrics.csv": 1782759633632336743,
+    "scgpt_metrics.csv": 1782780624545278262,
+    "scgpt_trajectory_metrics.csv": 1782759632435320280,
+    "scimilarity_metrics.csv": 1782780715354521736,
+    "scimilarity_trajectory_metrics.csv": 1782759634103343215
+  }
+}

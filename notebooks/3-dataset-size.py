@@ -1,7 +1,7 @@
 import marimo
 
 __generated_with = "0.23.9"
-ap3p = marimo.App(width="medium")
+app = marimo.App(width="medium")
 
 
 @app.cell(hide_code=True)
@@ -9,11 +9,10 @@ def _(mo):
     mo.md(r"""
     # Metric stability vs dataset size
 
-    1. **Snapshot** — metric vs intervention strength at one subsample size and seed.
-    2. **Single manipulation** — metric vs subsample size for one intervention setting.
-    3. **Summary tables** — per-curve convergence *n* across all manipulations.
-    4. **CV across subsample sizes** — median cross-seed CV by atlas (raw per-curve CV exported to CSV).
-    5. **Metric stabilization** — per-curve stabilization subsample size by atlas (exported to `figures/figure_2`).
+    1. **Single manipulation** — metric vs subsample size for one intervention setting.
+    2. **Summary tables** — per-curve convergence *n* across all manipulations.
+    3. **CV across subsample sizes** — median cross-seed CV by atlas (raw per-curve CV exported to CSV).
+    4. **Metric stabilization** — per-curve stabilization subsample size by atlas; combined CV + stabilization figure exported to `figures/figure_2`.
     """)
     return
 
@@ -40,8 +39,48 @@ def _():
         discover_runs_from_processed,
     )
 
-    sns.set_theme(style="whitegrid", context="notebook")
-    plt.rcParams["figure.figsize"] = (12, 9)
+    FIGURE_FONT_SIZE = 8
+    FIGURE_EXPORT_DPI = 300
+    STABILITY_FIGURE_WIDTH_MM = 165
+    STABILITY_FIGURE_PANEL_ASPECT = 2.0 / 2.6
+    STABILITY_BARE_X_TICKS = (2000, 5000, 10000, 15000, 20000)
+    SUBSAMPLE_X_TICKS = (0, 5000, 10000, 15000, 20000)
+    SUBSAMPLE_X_RIGHT_PAD = 1500
+    CV_STABILIZATION_FIGURE_ASPECT = 0.42
+    CONVERGENCE_ROW_PITCH = 0.68
+    CONVERGENCE_JITTER_WIDTH = 0.38
+    with plt.style.context("tableau-colorblind10"):
+        TABLEAU_COLORBLIND10 = list(plt.rcParams["axes.prop_cycle"].by_key()["color"])
+
+    sns.set_theme(style="ticks", context="paper", font_scale=1.0)
+    plt.rcParams.update(
+        {
+            "font.family": "sans-serif",
+            "font.sans-serif": ["Roboto", "DejaVu Sans", "Arial", "sans-serif"],
+            "font.size": FIGURE_FONT_SIZE,
+            "axes.titlesize": FIGURE_FONT_SIZE,
+            "axes.labelsize": FIGURE_FONT_SIZE,
+            "xtick.labelsize": FIGURE_FONT_SIZE,
+            "ytick.labelsize": FIGURE_FONT_SIZE,
+            "legend.fontsize": FIGURE_FONT_SIZE,
+            "legend.title_fontsize": FIGURE_FONT_SIZE,
+            "figure.titlesize": FIGURE_FONT_SIZE,
+            "axes.linewidth": 0.8,
+            "axes.edgecolor": "#333333",
+            "axes.labelcolor": "#333333",
+            "xtick.color": "#333333",
+            "ytick.color": "#333333",
+            "lines.linewidth": 1.5,
+            "lines.markersize": 4,
+            "figure.facecolor": "white",
+            "axes.facecolor": "white",
+            "savefig.facecolor": "white",
+            "savefig.dpi": FIGURE_EXPORT_DPI,
+            "pdf.fonttype": 42,
+            "ps.fonttype": 42,
+            "svg.fonttype": "none",
+        }
+    )
 
     VAULT = Path("/vault/amoneim/scfm-controlled-manipulations/archive")
     SIZE_SWEEP_ROOT = VAULT / "size_sweep" / "processed_size_sweep"
@@ -57,23 +96,21 @@ def _():
     }
 
     SWEEP_ATLASES = DEFAULT_ATLASES
+    ATLAS_COLORS = {
+        atlas: TABLEAU_COLORBLIND10[idx % len(TABLEAU_COLORBLIND10)]
+        for idx, atlas in enumerate(SWEEP_ATLASES)
+    }
+    _ATLAS_MARKER_SHAPES = ("o", "s", "D", "^", "v", "P")
+    ATLAS_MARKERS = {
+        atlas: _ATLAS_MARKER_SHAPES[idx % len(_ATLAS_MARKER_SHAPES)]
+        for idx, atlas in enumerate(SWEEP_ATLASES)
+    }
     CELL_COUNTS = DEFAULT_CELL_COUNTS
     SWEEP_MODEL = "scimilarity"
     METRIC_SPACE = "embedding"
 
-    MANIPULATION_ORDER = (
-        "downsample",
-        "gene_dropout",
-        "poisson_resampling",
-        "local_smoothing",
-        "gene_shuffle",
-    )
-
-    INTERVENTION_NAME = "poisson_resampling"
-    INTERVENTION_PARAM_VALUE = "2"  # None = all param values for INTERVENTION_NAME
-
-    SNAPSHOT_CELL_COUNT = 10000
-    SNAPSHOT_SEED = 0
+    INTERVENTION_NAME = "gene_dropout"
+    INTERVENTION_PARAM_VALUE = "0.4"  # None = all param values for INTERVENTION_NAME
 
     PARAM_KEYS = {
         "downsample": "fraction",
@@ -120,37 +157,49 @@ def _():
 
     CV_CSV_PATH = FIGURE_2_DIR / "cv_across_subsample_sizes.csv"
     CONVERGENCE_CSV_PATH = FIGURE_2_DIR / "metric_stabilization.csv"
-    CV_FIGURE_STEM = FIGURE_2_DIR / "cv_across_subsample_sizes"
-    STABILIZATION_FIGURE_STEM = FIGURE_2_DIR / "metric_stabilization"
+    STABILITY_FIGURE_STEM = FIGURE_2_DIR / "single_manipulation_stability"
+    STABILITY_BARE_FIGURE_STEM = FIGURE_2_DIR / "single_manipulation_stability_bare"
+    STABILITY_CSV_PATH = FIGURE_2_DIR / "single_manipulation_stability.csv"
+    CV_STABILIZATION_BARE_FIGURE_STEM = FIGURE_2_DIR / "cv_and_stabilization_bare"
     return (
+        ATLAS_COLORS,
         ATLAS_DISPLAY_NAMES,
+        ATLAS_MARKERS,
         CELL_COUNTS,
         CONVERGENCE_CSV_PATH,
+        CONVERGENCE_JITTER_WIDTH,
+        CONVERGENCE_ROW_PITCH,
         CV_CSV_PATH,
-        CV_FIGURE_STEM,
+        CV_STABILIZATION_BARE_FIGURE_STEM,
+        CV_STABILIZATION_FIGURE_ASPECT,
         CV_THRESHOLD,
         FIGURE_2_DIR,
+        FIGURE_EXPORT_DPI,
+        FIGURE_FONT_SIZE,
         INTERVENTION_NAME,
         INTERVENTION_PARAM_VALUE,
-        MANIPULATION_ORDER,
         METRIC_CONVERGENCE_TOLERANCE,
         METRIC_SPACE,
         PARAM_KEYS,
         Path,
         SIZE_SWEEP_ROOT,
-        SNAPSHOT_CELL_COUNT,
-        SNAPSHOT_SEED,
+        STABILITY_BARE_FIGURE_STEM,
+        STABILITY_BARE_X_TICKS,
+        STABILITY_CSV_PATH,
+        STABILITY_FIGURE_PANEL_ASPECT,
+        STABILITY_FIGURE_WIDTH_MM,
         STABILITY_PANELS,
-        STABILIZATION_FIGURE_STEM,
+        SUBSAMPLE_X_RIGHT_PAD,
+        SUBSAMPLE_X_TICKS,
         SWEEP_ATLASES,
         SWEEP_MODEL,
+        TABLEAU_COLORBLIND10,
         ad,
         discover_runs_from_processed,
         mo,
         np,
         pd,
         plt,
-        sns,
     )
 
 
@@ -292,13 +341,6 @@ def _(METRIC_SPACE, STABILITY_PANELS, np, pd):
         known = [a for a in atlas_order if a in set(atlases)]
         extra = sorted(set(atlases) - set(atlas_order))
         return [*known, *extra]
-
-    def sort_param_values(values) -> list:
-        vals = list(pd.Series(values).dropna().unique())
-        try:
-            return sorted(vals, key=lambda v: float(v))
-        except (TypeError, ValueError):
-            return sorted(vals, key=str)
 
     def per_seed_scalar(
         metrics_df: pd.DataFrame,
@@ -454,7 +496,14 @@ def _(METRIC_SPACE, STABILITY_PANELS, np, pd):
         atlas_order: tuple[str, ...],
     ) -> pd.DataFrame:
         """Atlas × cell_count summary used by the CV-across-subsample-sizes plot."""
-        columns = ["atlas", "cell_count", "median_cv", "std_cv", "n_curves"]
+        columns = [
+            "atlas",
+            "cell_count",
+            "median_cv",
+            "cv_ci_low",
+            "cv_ci_high",
+            "n_curves",
+        ]
         if curves.empty or "cv_across_seeds" not in curves.columns:
             return pd.DataFrame(columns=columns)
 
@@ -464,17 +513,37 @@ def _(METRIC_SPACE, STABILITY_PANELS, np, pd):
         if sub.empty:
             return pd.DataFrame(columns=columns)
 
+        rng = np.random.default_rng(0)
         parts = []
         for atlas in ordered_atlases(sub["atlas"].dropna(), atlas_order):
-            stats = (
-                sub[sub["atlas"] == atlas]
-                .groupby("cell_count", observed=True)["cv_across_seeds"]
-                .agg(median_cv="median", std_cv="std", n_curves="count")
-                .reset_index()
-                .assign(atlas=atlas)
-            )
-            if not stats.empty:
-                parts.append(stats[columns])
+            atlas_df = sub[sub["atlas"] == atlas]
+            rows = []
+            for cell_count, grp in atlas_df.groupby("cell_count", observed=True):
+                values = grp["cv_across_seeds"].astype(float).to_numpy()
+                if len(values) == 0:
+                    continue
+                median_cv = float(np.median(values))
+                if len(values) == 1:
+                    ci_low = ci_high = median_cv
+                else:
+                    boot_medians = np.empty(10_000, dtype=float)
+                    for b in range(10_000):
+                        boot_medians[b] = float(
+                            np.median(rng.choice(values, size=len(values), replace=True))
+                        )
+                    ci_low, ci_high = np.percentile(boot_medians, [2.5, 97.5])
+                rows.append(
+                    {
+                        "atlas": atlas,
+                        "cell_count": int(cell_count),
+                        "median_cv": median_cv,
+                        "cv_ci_low": float(ci_low),
+                        "cv_ci_high": float(ci_high),
+                        "n_curves": len(values),
+                    }
+                )
+            if rows:
+                parts.append(pd.DataFrame(rows, columns=columns))
         return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=columns)
 
     def with_friendly_atlas_names(
@@ -494,8 +563,6 @@ def _(METRIC_SPACE, STABILITY_PANELS, np, pd):
         build_cv_raw_table,
         convergence_rows_from_curves,
         ordered_atlases,
-        per_seed_scalar,
-        sort_param_values,
         with_friendly_atlas_names,
     )
 
@@ -538,19 +605,118 @@ def _(
 
 @app.cell
 def _(
-    PARAM_KEYS,
+    ATLAS_COLORS,
+    ATLAS_DISPLAY_NAMES,
+    ATLAS_MARKERS,
+    CONVERGENCE_JITTER_WIDTH,
+    CONVERGENCE_ROW_PITCH,
+    CV_STABILIZATION_FIGURE_ASPECT,
+    FIGURE_EXPORT_DPI,
+    FIGURE_FONT_SIZE,
     Path,
+    STABILITY_BARE_X_TICKS,
+    STABILITY_FIGURE_PANEL_ASPECT,
+    STABILITY_FIGURE_WIDTH_MM,
+    SUBSAMPLE_X_RIGHT_PAD,
+    SUBSAMPLE_X_TICKS,
+    TABLEAU_COLORBLIND10,
     np,
     ordered_atlases,
     pd,
-    per_seed_scalar,
     plt,
-    sns,
-    sort_param_values,
 ):
-    def _atlas_palette(atlases: list[str]):
-        palette = sns.color_palette("colorblind", n_colors=max(len(atlases), 3))
-        return dict(zip(atlases, palette, strict=False))
+    from matplotlib.ticker import FixedLocator, FuncFormatter, MultipleLocator
+
+    def _compact_cell_count_tick(value: float, _pos: float) -> str:
+        if value >= 1000 and float(value).is_integer() and int(value) % 1000 == 0:
+            return f"{int(value) // 1000}k"
+        return f"{int(value)}"
+
+    def _symmetric_row_offsets(n: int, *, half_span: float) -> np.ndarray:
+        if n <= 0:
+            return np.array([], dtype=float)
+        if n == 1:
+            return np.array([0.0])
+        return np.linspace(-half_span, half_span, n)
+
+    def _beeswarm_y_offsets(x_values: np.ndarray, *, half_span: float) -> np.ndarray:
+        offsets = np.zeros(len(x_values), dtype=float)
+        x_to_indices: dict[float, list[int]] = {}
+        for idx, x_val in enumerate(x_values):
+            x_to_indices.setdefault(float(x_val), []).append(idx)
+        for indices in x_to_indices.values():
+            group_offsets = _symmetric_row_offsets(len(indices), half_span=half_span)
+            for local_idx, global_idx in enumerate(indices):
+                offsets[global_idx] = group_offsets[local_idx]
+        return offsets
+
+    def _alphabetical_atlases(
+        atlases: list[str],
+        *,
+        atlas_display_names: dict[str, str],
+    ) -> list[str]:
+        return sorted(atlases, key=lambda atlas: atlas_display_names.get(atlas, atlas).lower())
+
+    def _stabilization_y_tick_label(atlas: str, display_name: str) -> str:
+        if atlas == "tabula_sapiens":
+            return "Tabula\nSapiens"
+        return display_name
+
+    def _atlas_palette(atlases: list[str]) -> dict[str, str]:
+        colors: dict[str, str] = {}
+        fallback_idx = len(ATLAS_COLORS)
+        for atlas in atlases:
+            if atlas in ATLAS_COLORS:
+                colors[atlas] = ATLAS_COLORS[atlas]
+            else:
+                colors[atlas] = TABLEAU_COLORBLIND10[
+                    fallback_idx % len(TABLEAU_COLORBLIND10)
+                ]
+                fallback_idx += 1
+        return colors
+
+    def _atlas_marker(atlas: str) -> str:
+        if atlas in ATLAS_MARKERS:
+            return ATLAS_MARKERS[atlas]
+        fallback_shapes = ("o", "s", "D", "^", "v", "P", "*", "X")
+        atlas_idx = len(ATLAS_MARKERS)
+        return fallback_shapes[atlas_idx % len(fallback_shapes)]
+
+    def _style_axes(ax, *, grid_axis: str = "y", font_size: int = FIGURE_FONT_SIZE) -> None:
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.spines["bottom"].set_color("#333333")
+        ax.spines["left"].set_color("#333333")
+        if grid_axis == "both":
+            ax.grid(
+                True,
+                axis="both",
+                linestyle="-",
+                linewidth=0.6,
+                color="#D9D9D9",
+                alpha=1.0,
+            )
+        elif grid_axis == "y":
+            ax.yaxis.grid(
+                True,
+                linestyle="-",
+                linewidth=0.6,
+                color="#D9D9D9",
+                alpha=1.0,
+            )
+            ax.set_axisbelow(True)
+        ax.tick_params(
+            axis="both",
+            which="both",
+            direction="out",
+            length=3,
+            width=0.8,
+            colors="#333333",
+            labelsize=font_size,
+        )
+
+    def _new_figure(*args, **kwargs):
+        return plt.subplots(*args, facecolor="white", **kwargs)
 
     def plot_stability_panels(
         curves: pd.DataFrame,
@@ -558,18 +724,39 @@ def _(
         atlas_order: tuple[str, ...],
         panels: tuple[dict, ...],
         title: str,
+        bare: bool = False,
     ):
+        _apply_figure_font_rcparams()
         if curves.empty:
-            fig, ax = plt.subplots(figsize=(8, 3))
-            ax.text(0.5, 0.5, "No data loaded", ha="center", va="center")
+            fig, ax = _new_figure(figsize=(8, 3))
+            ax.text(
+                0.5,
+                0.5,
+                "No data loaded",
+                ha="center",
+                va="center",
+                fontsize=FIGURE_FONT_SIZE,
+            )
             ax.set_axis_off()
             return fig
 
         n_panels = len(panels)
-        ncols = 2
-        nrows = int(np.ceil(n_panels / ncols))
-        fig, axes = plt.subplots(
-            nrows, ncols, figsize=(5.5 * ncols, 4.2 * nrows), sharex=True, squeeze=False
+        if bare:
+            nrows = 1
+            ncols = n_panels
+        else:
+            ncols = 2
+            nrows = int(np.ceil(n_panels / ncols))
+        layout_width_in = STABILITY_FIGURE_WIDTH_MM / 25.4
+        panel_width_in = layout_width_in / ncols
+        panel_height_in = panel_width_in * STABILITY_FIGURE_PANEL_ASPECT
+        figure_height_in = panel_height_in * nrows + 0.42
+        fig, axes = _new_figure(
+            nrows,
+            ncols,
+            figsize=(layout_width_in, figure_height_in),
+            sharex=True,
+            squeeze=False,
         )
 
         present_atlases = ordered_atlases(curves["atlas"].dropna(), atlas_order)
@@ -585,165 +772,145 @@ def _(
                     sub["cell_count"].astype(float),
                     sub["mean_across_seeds"].astype(float),
                     yerr=sub["std_across_seeds"].astype(float),
-                    label=atlas,
+                    label=ATLAS_DISPLAY_NAMES.get(atlas, atlas),
                     color=atlas_colors[atlas],
-                    marker="o",
-                    capsize=3,
+                    marker=_atlas_marker(atlas),
+                    capsize=2.5,
                     capthick=0.8,
                     elinewidth=0.8,
-                    linewidth=2,
-                    markersize=5,
+                    linewidth=1.5,
+                    markersize=4,
                 )
-            ax.set_title(panel["label"])
-            ax.set_ylim(panel["ylim"])
+            if not bare:
+                ax.set_title(panel["label"], fontsize=FIGURE_FONT_SIZE, fontweight="bold")
+            ax.set_ylim(0.0, 1.0)
+            if bare:
+                ax.xaxis.set_major_locator(FixedLocator(STABILITY_BARE_X_TICKS))
+                ax.xaxis.set_major_formatter(FuncFormatter(_compact_cell_count_tick))
+                ax.tick_params(axis="x", pad=1, labelbottom=True)
+            _style_axes(ax)
 
         for ax in axes.flatten()[n_panels:]:
             ax.set_visible(False)
         for ax in axes[-1, :]:
-            if ax.get_visible():
-                ax.set_xlabel("Subsample size")
-        for ax in axes[:, 0]:
-            if ax.get_visible():
-                ax.set_ylabel("Metric value (mean across seeds)")
-
-        handles, labels = axes[0, 0].get_legend_handles_labels()
-        if handles:
-            fig.legend(
-                handles,
-                labels,
-                title="Atlas",
-                loc="upper center",
-                bbox_to_anchor=(0.5, 1.02),
-                ncol=min(len(present_atlases), 6),
-                frameon=False,
-            )
-        fig.suptitle(title, y=1.06, fontsize=13)
-        fig.tight_layout()
-        return fig
-
-    def plot_manipulation_snapshot_grid(
-        metrics_df: pd.DataFrame,
-        *,
-        cell_count: int,
-        sweep_seed: int,
-        manipulation_order: tuple[str, ...],
-        panels: tuple[dict, ...],
-        atlas_order: tuple[str, ...],
-        model: str,
-    ):
-        snap = metrics_df[
-            (metrics_df["cell_count"] == int(cell_count))
-            & (metrics_df["sweep_seed"] == int(sweep_seed))
-        ].copy()
-        if snap.empty:
-            fig, ax = plt.subplots(figsize=(8, 3))
-            ax.text(0.5, 0.5, "No snapshot data", ha="center", va="center")
-            ax.set_axis_off()
-            return fig
-
-        present_interventions = [
-            m for m in manipulation_order if m in set(snap["intervention_name"])
-        ]
-        present_atlases = ordered_atlases(snap["atlas"].dropna(), atlas_order)
-        atlas_colors = _atlas_palette(present_atlases)
-
-        nrows = len(panels)
-        ncols = len(present_interventions)
-        fig, axes = plt.subplots(
-            nrows, ncols, figsize=(3.8 * ncols, 3.4 * nrows), sharex="col", squeeze=False
-        )
-
-        for row_idx, panel in enumerate(panels):
-            for col_idx, intervention in enumerate(present_interventions):
-                ax = axes[row_idx, col_idx]
-                seed_rows = per_seed_scalar(
-                    snap[snap["intervention_name"] == intervention],
-                    panel,
-                    extra_group_cols=("param_value",),
-                )
-                if seed_rows.empty:
-                    ax.set_visible(False)
+            if not ax.get_visible():
+                continue
+            if not bare:
+                ax.set_xlabel("Subsample size", fontweight="bold")
+        for col_idx, col_axes in enumerate(axes.T):
+            for ax in col_axes:
+                if not ax.get_visible():
                     continue
-
-                param_key = PARAM_KEYS.get(intervention, "param")
-                x_vals = sort_param_values(seed_rows["param_value"])
-                x_positions = list(range(len(x_vals)))
-
-                for atlas in present_atlases:
-                    sub = seed_rows[seed_rows["atlas"] == atlas].copy()
-                    if sub.empty:
-                        continue
-                    sub["param_value"] = sub["param_value"].astype(str)
-                    y_by_param = dict(zip(sub["param_value"], sub["value_mean"], strict=False))
-                    y = [y_by_param.get(str(v), np.nan) for v in x_vals]
-                    ax.plot(
-                        x_positions,
-                        y,
-                        marker="o",
-                        linewidth=2,
-                        color=atlas_colors[atlas],
-                        label=atlas if row_idx == 0 and col_idx == 0 else None,
-                    )
-
-                ax.set_ylim(panel["ylim"])
-                if row_idx == 0:
-                    ax.set_title(intervention.replace("_", " "))
-                if col_idx == 0:
-                    ax.set_ylabel(panel["label"])
-                if row_idx == nrows - 1:
-                    ax.set_xticks(x_positions)
-                    ax.set_xticklabels([str(v) for v in x_vals], rotation=30, ha="right")
-                    ax.set_xlabel(param_key)
-                else:
-                    ax.tick_params(labelbottom=False)
+                if col_idx == 0 and not bare:
+                    ax.set_ylabel("Metric value (mean across seeds)", fontweight="bold")
+                elif col_idx != 0:
+                    ax.tick_params(axis="y", labelleft=False)
 
         handles, labels = axes[0, 0].get_legend_handles_labels()
         if handles:
             fig.legend(
                 handles,
                 labels,
-                title="Atlas",
                 loc="upper center",
-                bbox_to_anchor=(0.5, 1.02),
+                bbox_to_anchor=(0.5, -0.02 if bare else -0.01),
                 ncol=min(len(present_atlases), 6),
                 frameon=False,
+                fontsize=FIGURE_FONT_SIZE,
+                handlelength=2.0,
             )
-        fig.suptitle(
-            f"n = {cell_count:,} · seed = {sweep_seed} · {model}",
-            y=1.05,
-            fontsize=13,
-        )
-        fig.tight_layout()
+        if not bare:
+            fig.suptitle(title, y=0.98, fontsize=FIGURE_FONT_SIZE, fontweight="bold")
+        if bare:
+            fig.subplots_adjust(
+                left=0.01,
+                right=0.995,
+                bottom=0.13 if handles else 0.05,
+                top=0.995,
+                wspace=0.10,
+            )
+        else:
+            fig.subplots_adjust(
+                bottom=0.16 if handles else 0.08,
+                top=0.94,
+                hspace=0.12,
+                wspace=0.14,
+            )
         return fig
 
-    def plot_cv_by_subsample(cv_table: pd.DataFrame, *, cv_threshold: float, title: str):
+    def _draw_cv_on_axes(
+        ax,
+        cv_table: pd.DataFrame,
+        *,
+        cv_threshold: float,
+        bare: bool,
+        show_legend: bool,
+    ) -> tuple[list, list]:
         if cv_table.empty:
-            fig, ax = plt.subplots(figsize=(8, 3))
-            ax.text(0.5, 0.5, "No CV data loaded", ha="center", va="center")
-            ax.set_axis_off()
-            return fig
-
-        fig, ax = plt.subplots(figsize=(12, 8))
-        for atlas, sub in cv_table.groupby("atlas", observed=True):
-            sub = sub.sort_values("cell_count")
-            ax.errorbar(
-                sub["cell_count"],
-                sub["median_cv"],
-                yerr=sub["std_cv"],
-                marker="o",
-                linewidth=2,
-                label=atlas,
-                capsize=4,
+            ax.text(
+                0.5,
+                0.5,
+                "No CV data loaded",
+                ha="center",
+                va="center",
+                fontsize=FIGURE_FONT_SIZE,
+                transform=ax.transAxes,
             )
+            ax.set_axis_off()
+            return [], []
 
-        ax.axhline(cv_threshold, color="gray", linestyle="--", label=f"CV = {cv_threshold}")
-        ax.set_xlabel("Subsample size")
-        ax.set_ylabel("Median CV across seeds")
-        ax.set_title(title)
-        ax.legend(title="Atlas")
-        ax.grid(True, axis="both", linestyle="--", alpha=0.5)
-        fig.tight_layout()
-        return fig
+        present_atlases = _alphabetical_atlases(
+            ordered_atlases(cv_table["atlas"].dropna(), tuple(ATLAS_COLORS)),
+            atlas_display_names=ATLAS_DISPLAY_NAMES,
+        )
+        atlas_colors = _atlas_palette(present_atlases)
+        handles: list = []
+        labels: list[str] = []
+        for atlas in present_atlases:
+            sub = cv_table[cv_table["atlas"] == atlas].sort_values("cell_count")
+            if sub.empty:
+                continue
+            median = sub["median_cv"].astype(float)
+            ci_low = sub["cv_ci_low"].astype(float)
+            ci_high = sub["cv_ci_high"].astype(float)
+            artist = ax.errorbar(
+                sub["cell_count"],
+                median,
+                yerr=[median - ci_low, ci_high - median],
+                marker=_atlas_marker(atlas),
+                linewidth=1.5,
+                markersize=4,
+                capsize=2.5,
+                label=ATLAS_DISPLAY_NAMES.get(atlas, atlas),
+                color=atlas_colors[atlas],
+            )
+            handles.append(artist)
+            labels.append(ATLAS_DISPLAY_NAMES.get(atlas, atlas))
+
+        ax.axhline(
+            cv_threshold,
+            color="#000000",
+            linestyle=(0, (4, 3)),
+            linewidth=1.8,
+            zorder=2,
+            label=None if bare else f"CV = {cv_threshold}",
+        )
+        ax.set_xlim(0, 20000)
+        ax.xaxis.set_major_locator(FixedLocator(SUBSAMPLE_X_TICKS))
+        ax.xaxis.set_major_formatter(FuncFormatter(_compact_cell_count_tick))
+        ax.set_ylim(-0.008, 0.1)
+        ax.yaxis.set_major_locator(MultipleLocator(0.02))
+        ax.xaxis.grid(False)
+        _style_axes(ax, grid_axis="y", font_size=FIGURE_FONT_SIZE)
+
+        if show_legend and handles:
+            ax.legend(
+                loc="upper right",
+                bbox_to_anchor=(1.0, 1.05),
+                frameon=False,
+                fontsize=FIGURE_FONT_SIZE,
+                handlelength=2.0,
+            )
+        return handles, labels
 
     def _finite_convergence_by_atlas(
         table: pd.DataFrame,
@@ -761,16 +928,71 @@ def _(
         finite["atlas"] = pd.Categorical(finite["atlas"], categories=atlas_list, ordered=True)
         return finite, atlas_list
 
-    def _empty_convergence_figure(message: str):
-        fig, ax = plt.subplots(figsize=(8, 3))
-        ax.text(0.5, 0.5, message, ha="center", va="center")
-        ax.set_axis_off()
-        return fig
+    def _apply_figure_font_rcparams(font_size: int = FIGURE_FONT_SIZE) -> None:
+        plt.rcParams.update(
+            {
+                "font.family": "sans-serif",
+                "font.sans-serif": ["Roboto", "DejaVu Sans", "Arial", "sans-serif"],
+                "font.size": font_size,
+                "axes.titlesize": font_size,
+                "axes.labelsize": font_size,
+                "xtick.labelsize": font_size,
+                "ytick.labelsize": font_size,
+                "legend.fontsize": font_size,
+                "legend.title_fontsize": font_size,
+                "figure.titlesize": font_size,
+            }
+        )
 
-    def save_figure(fig, stem: Path) -> None:
+    def _set_svg_width_mm(svg_path: Path, width_mm: float) -> None:
+        import xml.etree.ElementTree as ET
+
+        tree = ET.parse(svg_path)
+        root = tree.getroot()
+        view_box = root.get("viewBox")
+        if not view_box:
+            return
+        _x, _y, view_width, view_height = (float(value) for value in view_box.split())
+        height_mm = width_mm * view_height / view_width
+        root.set("width", f"{width_mm}mm")
+        root.set("height", f"{height_mm}mm")
+        tree.write(svg_path)
+
+    def save_figure(
+        fig,
+        stem: Path,
+        *,
+        dpi: int = FIGURE_EXPORT_DPI,
+        width_mm: float | None = None,
+    ) -> None:
         stem.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(stem.with_suffix(".png"), bbox_inches="tight", dpi=300)
-        fig.savefig(stem.with_suffix(".svg"), bbox_inches="tight")
+        save_kwargs = {
+            "bbox_inches": "tight",
+            "pad_inches": 0,
+            "facecolor": "white",
+            "edgecolor": "none",
+        }
+        if width_mm is None:
+            fig.savefig(stem.with_suffix(".png"), dpi=dpi, **save_kwargs)
+            fig.savefig(stem.with_suffix(".svg"), **save_kwargs)
+            return
+
+        from io import BytesIO
+
+        from PIL import Image
+
+        target_width_px = round(width_mm / 25.4 * dpi)
+        png_buffer = BytesIO()
+        fig.savefig(png_buffer, format="png", dpi=dpi, **save_kwargs)
+        png_image = Image.open(png_buffer)
+        target_height_px = round(png_image.height * target_width_px / png_image.width)
+        png_image.resize(
+            (target_width_px, target_height_px), Image.Resampling.LANCZOS
+        ).save(stem.with_suffix(".png"), dpi=(dpi, dpi))
+
+        svg_path = stem.with_suffix(".svg")
+        fig.savefig(svg_path, format="svg", **save_kwargs)
+        _set_svg_width_mm(svg_path, width_mm)
 
     def _median_bootstrap_ci(
         values: np.ndarray,
@@ -794,12 +1016,14 @@ def _(
         ci_low, ci_high = np.percentile(boot_medians, [alpha, 100.0 - alpha])
         return float(ci_low), float(ci_high)
 
-    def plot_metric_stabilization_by_atlas(
+    def _draw_stabilization_on_axes(
+        ax,
         table: pd.DataFrame,
         *,
         atlas_order: tuple[str, ...],
         atlas_display_names: dict[str, str],
-    ):
+        bare: bool,
+    ) -> None:
         prepared = _finite_convergence_by_atlas(table, atlas_order=atlas_order)
         if prepared is None:
             message = (
@@ -807,102 +1031,170 @@ def _(
                 if table.empty or "n_converged" not in table.columns
                 else "No converged curves (all inf)"
             )
-            return _empty_convergence_figure(message)
+            ax.text(
+                0.5,
+                0.5,
+                message,
+                ha="center",
+                va="center",
+                fontsize=FIGURE_FONT_SIZE,
+                transform=ax.transAxes,
+            )
+            ax.set_axis_off()
+            return
 
         finite, atlas_list = prepared
-        display_labels = [atlas_display_names.get(atlas, atlas) for atlas in atlas_list]
-        x_positions = np.arange(len(atlas_list))
-        jitter_width = 0.22
+        atlas_list = _alphabetical_atlases(
+            atlas_list,
+            atlas_display_names=atlas_display_names,
+        )
+        n_atlases = len(atlas_list)
+        y_by_atlas = {
+            atlas: (n_atlases - 1 - idx) * CONVERGENCE_ROW_PITCH
+            for idx, atlas in enumerate(atlas_list)
+        }
+        display_labels = [
+            _stabilization_y_tick_label(atlas, atlas_display_names.get(atlas, atlas))
+            for atlas in atlas_list
+        ]
+        atlas_colors = _atlas_palette(atlas_list)
+        row_half_span = CONVERGENCE_JITTER_WIDTH / 2
         rng = np.random.default_rng(0)
 
-        fig, ax = plt.subplots(figsize=(9, 4.5))
-        for i, atlas in enumerate(atlas_list):
+        for atlas in atlas_list:
+            color = atlas_colors[atlas]
+            y_center = y_by_atlas[atlas]
             values = finite.loc[finite["atlas"] == atlas, "n_converged"].astype(float).to_numpy()
-            jitter = rng.uniform(-jitter_width / 2, jitter_width / 2, size=len(values))
+            y_offsets = _beeswarm_y_offsets(values, half_span=row_half_span)
             ax.scatter(
-                x_positions[i] + jitter,
                 values,
-                s=22,
-                alpha=0.55,
-                color="C0",
-                edgecolors="none",
-                zorder=1,
+                y_center + y_offsets,
+                s=28 if bare else 26,
+                alpha=0.9,
+                color=color,
+                marker=_atlas_marker(atlas),
+                edgecolors="white",
+                linewidths=0.4,
+                zorder=2,
             )
 
-            median = float(np.median(values))
-            ci_low, ci_high = _median_bootstrap_ci(values, rng=rng)
-            ax.errorbar(
-                x_positions[i],
-                median,
-                yerr=[[median - ci_low], [ci_high - median]],
-                fmt="none",
-                ecolor="black",
-                capsize=5,
-                capthick=1.8,
-                elinewidth=1.8,
-                zorder=3,
-            )
-            ax.hlines(
-                median,
-                x_positions[i] - 0.14,
-                x_positions[i] + 0.14,
-                colors="black",
-                linewidth=2.2,
-                zorder=3,
-            )
+            if not bare:
+                median = float(np.median(values))
+                ci_low, ci_high = _median_bootstrap_ci(values, rng=rng)
+                ax.errorbar(
+                    median,
+                    y_center,
+                    xerr=[[median - ci_low], [ci_high - median]],
+                    fmt="none",
+                    ecolor=color,
+                    capsize=4,
+                    capthick=1.5,
+                    elinewidth=1.5,
+                    zorder=3,
+                )
+                ax.vlines(
+                    median,
+                    y_center - row_half_span * 0.72,
+                    y_center + row_half_span * 0.72,
+                    colors=color,
+                    linewidth=2.0,
+                    zorder=3,
+                )
 
-        ax.set_xticks(x_positions)
-        ax.set_xticklabels(display_labels, rotation=25, ha="right")
-        ax.set_xlabel("Atlas")
-        ax.set_ylabel("Minimum stable cell subsample size")
-        ax.set_title("Metrics stabilization")
-        ax.grid(True, axis="y", linestyle="--", alpha=0.4)
-        fig.tight_layout()
+        y_positions = np.array([y_by_atlas[atlas] for atlas in atlas_list], dtype=float)
+        ax.set_yticks(y_positions)
+        ax.set_yticklabels(display_labels)
+        y_pad = row_half_span + 0.12
+        ax.set_ylim(y_positions.min() - y_pad, y_positions.max() + y_pad)
+        ax.set_xlim(0, SUBSAMPLE_X_TICKS[-1] + SUBSAMPLE_X_RIGHT_PAD)
+        ax.xaxis.set_major_locator(FixedLocator(SUBSAMPLE_X_TICKS))
+        ax.xaxis.set_major_formatter(FuncFormatter(_compact_cell_count_tick))
+        _style_axes(ax, font_size=FIGURE_FONT_SIZE)
+
+    def plot_cv_and_stabilization(
+        cv_table: pd.DataFrame,
+        convergence_table: pd.DataFrame,
+        *,
+        cv_threshold: float,
+        cv_title: str,
+        atlas_order: tuple[str, ...],
+        atlas_display_names: dict[str, str],
+        bare: bool = False,
+    ):
+        _apply_figure_font_rcparams(FIGURE_FONT_SIZE)
+        width_in = STABILITY_FIGURE_WIDTH_MM / 25.4
+        height_in = width_in * CV_STABILIZATION_FIGURE_ASPECT
+        fig, (ax_cv, ax_stab) = _new_figure(
+            1,
+            2,
+            figsize=(width_in, height_in),
+            gridspec_kw={"width_ratios": [1.08, 1.0], "wspace": 0.34},
+        )
+
+        legend_handles, legend_labels = _draw_cv_on_axes(
+            ax_cv,
+            cv_table,
+            cv_threshold=cv_threshold,
+            bare=bare,
+            show_legend=False,
+        )
+        _draw_stabilization_on_axes(
+            ax_stab,
+            convergence_table,
+            atlas_order=atlas_order,
+            atlas_display_names=atlas_display_names,
+            bare=bare,
+        )
+
+        if legend_handles:
+            if bare:
+                legend_anchor = (1.0, 1.05)
+            else:
+                legend_anchor = (1.0, 1.02)
+            legend_kwargs = {
+                "loc": "upper right",
+                "bbox_to_anchor": legend_anchor,
+                "frameon": False,
+                "fontsize": FIGURE_FONT_SIZE,
+                "handlelength": 2.0,
+            }
+            if bare:
+                ax_cv.legend(**legend_kwargs)
+            else:
+                ax_cv.legend(
+                    title="Atlas",
+                    title_fontsize=FIGURE_FONT_SIZE,
+                    **legend_kwargs,
+                )
+
+        if bare:
+            fig.subplots_adjust(
+                left=0.07,
+                right=0.99,
+                bottom=0.14,
+                top=0.90 if legend_handles else 0.98,
+            )
+        else:
+            ax_cv.set_title(cv_title, fontsize=FIGURE_FONT_SIZE, fontweight="bold")
+            ax_cv.set_xlabel("Subsample size", fontweight="bold")
+            ax_cv.set_ylabel("Median CV across seeds (95% CI)", fontweight="bold")
+            ax_stab.set_title(
+                "Metrics stabilization",
+                fontsize=FIGURE_FONT_SIZE,
+                fontweight="bold",
+            )
+            ax_stab.set_xlabel("Minimum stable cell subsample size", fontweight="bold")
+            ax_stab.set_ylabel("Atlas", fontweight="bold")
+            fig.subplots_adjust(
+                left=0.08,
+                right=0.99,
+                bottom=0.16,
+                top=0.90,
+                wspace=0.34,
+            )
         return fig
 
-    return (
-        plot_cv_by_subsample,
-        plot_manipulation_snapshot_grid,
-        plot_metric_stabilization_by_atlas,
-        plot_stability_panels,
-        save_figure,
-    )
-
-
-@app.cell(hide_code=True)
-def _(SNAPSHOT_CELL_COUNT, SNAPSHOT_SEED, mo):
-    mo.md(rf"""
-    ### Snapshot at n = {SNAPSHOT_CELL_COUNT}, seed = {SNAPSHOT_SEED}
-
-    Rows = metrics, columns = manipulations. Each panel: x = intervention parameter,
-    y = metric value, one line per atlas.
-    """)
-    return
-
-
-@app.cell
-def _(
-    MANIPULATION_ORDER,
-    SNAPSHOT_CELL_COUNT,
-    SNAPSHOT_SEED,
-    STABILITY_PANELS,
-    SWEEP_ATLASES,
-    SWEEP_MODEL,
-    metrics_all_df,
-    plot_manipulation_snapshot_grid,
-    plt,
-):
-    plot_manipulation_snapshot_grid(
-        metrics_all_df,
-        cell_count=SNAPSHOT_CELL_COUNT,
-        sweep_seed=SNAPSHOT_SEED,
-        manipulation_order=MANIPULATION_ORDER,
-        panels=STABILITY_PANELS,
-        atlas_order=SWEEP_ATLASES,
-        model=SWEEP_MODEL,
-    )
-    plt.gcf()
-    return
+    return plot_cv_and_stabilization, plot_stability_panels, save_figure
 
 
 @app.cell(hide_code=True)
@@ -911,29 +1203,52 @@ def _(mo):
     ### Metric vs subsample size (one manipulation)
 
     One intervention setting; lines show mean ± std across seeds at each subsample size.
+    Full and bare versions are shown below. The bare 1×4 export is 16.5 cm wide at 8 pt Roboto; data are exported to `figures/figure_2`.
     """)
     return
 
 
 @app.cell
 def _(
+    ATLAS_DISPLAY_NAMES,
+    FIGURE_2_DIR,
     INTERVENTION_NAME,
     INTERVENTION_PARAM_VALUE,
+    STABILITY_BARE_FIGURE_STEM,
+    STABILITY_CSV_PATH,
+    STABILITY_FIGURE_WIDTH_MM,
     STABILITY_PANELS,
     SWEEP_ATLASES,
     SWEEP_MODEL,
+    mo,
     plot_stability_panels,
-    plt,
+    save_figure,
     single_manipulation_curves,
+    with_friendly_atlas_names,
 ):
+    FIGURE_2_DIR.mkdir(parents=True, exist_ok=True)
+    with_friendly_atlas_names(
+        single_manipulation_curves,
+        atlas_display_names=ATLAS_DISPLAY_NAMES,
+    ).to_csv(STABILITY_CSV_PATH, index=False)
     param_note = f", {INTERVENTION_PARAM_VALUE}" if INTERVENTION_PARAM_VALUE is not None else ""
-    plot_stability_panels(
+    _title = f"{INTERVENTION_NAME}{param_note} · {SWEEP_MODEL}"
+    _stability_fig = plot_stability_panels(
         single_manipulation_curves,
         atlas_order=SWEEP_ATLASES,
         panels=STABILITY_PANELS,
-        title=f"{INTERVENTION_NAME}{param_note} · {SWEEP_MODEL}",
+        title=_title,
+        bare=False,
     )
-    plt.gcf()
+    _stability_bare_fig = plot_stability_panels(
+        single_manipulation_curves,
+        atlas_order=SWEEP_ATLASES,
+        panels=STABILITY_PANELS,
+        title=_title,
+        bare=True,
+    )
+    save_figure(_stability_bare_fig, STABILITY_BARE_FIGURE_STEM, width_mm=STABILITY_FIGURE_WIDTH_MM)
+    mo.vstack([_stability_fig, _stability_bare_fig])
     return
 
 
@@ -986,7 +1301,7 @@ def _(mo):
     ### CV across subsample sizes
 
     Median cross-seed CV across all manipulation × param × metric curves at each subsample size.
-    Raw per-curve CV values and figure exports are written to `figures/figure_2`.
+    Raw CSV is exported to `figures/figure_2`; publication figure is combined with stabilization below.
     """)
     return
 
@@ -995,37 +1310,24 @@ def _(mo):
 def _(
     ATLAS_DISPLAY_NAMES,
     CV_CSV_PATH,
-    CV_FIGURE_STEM,
-    CV_THRESHOLD,
     FIGURE_2_DIR,
-    cv_by_subsample_df,
     cv_raw_df,
-    plot_cv_by_subsample,
-    save_figure,
     with_friendly_atlas_names,
 ):
     FIGURE_2_DIR.mkdir(parents=True, exist_ok=True)
     with_friendly_atlas_names(cv_raw_df, atlas_display_names=ATLAS_DISPLAY_NAMES).to_csv(
         CV_CSV_PATH, index=False
     )
-
-    _cv_fig = plot_cv_by_subsample(
-        cv_by_subsample_df,
-        cv_threshold=CV_THRESHOLD,
-        title="CV across subsample sizes (error bars: ±1 SD)",
-    )
-    save_figure(_cv_fig, CV_FIGURE_STEM)
-    _cv_fig
     return
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Metric stabilization
+    ### CV and metric stabilization
 
-    Per-curve minimum stable subsample size by atlas (median bar with bootstrap 95% CI).
-    Raw values and figure exports are written to `figures/figure_2`.
+    Side-by-side panels at 16.5 cm total width (8 pt Roboto). Per-curve stabilization CSV and
+    combined bare figure are exported to `figures/figure_2`.
     """)
     return
 
@@ -1034,11 +1336,15 @@ def _(mo):
 def _(
     ATLAS_DISPLAY_NAMES,
     CONVERGENCE_CSV_PATH,
+    CV_STABILIZATION_BARE_FIGURE_STEM,
+    CV_THRESHOLD,
     FIGURE_2_DIR,
-    STABILIZATION_FIGURE_STEM,
+    STABILITY_FIGURE_WIDTH_MM,
     SWEEP_ATLASES,
     convergence_n_table,
-    plot_metric_stabilization_by_atlas,
+    cv_by_subsample_df,
+    mo,
+    plot_cv_and_stabilization,
     save_figure,
     with_friendly_atlas_names,
 ):
@@ -1047,13 +1353,30 @@ def _(
         CONVERGENCE_CSV_PATH, index=False
     )
 
-    _stabilization_fig = plot_metric_stabilization_by_atlas(
+    _combined_fig = plot_cv_and_stabilization(
+        cv_by_subsample_df,
         convergence_n_table,
+        cv_threshold=CV_THRESHOLD,
+        cv_title="CV across subsample sizes (95% CI)",
         atlas_order=SWEEP_ATLASES,
         atlas_display_names=ATLAS_DISPLAY_NAMES,
+        bare=False,
     )
-    save_figure(_stabilization_fig, STABILIZATION_FIGURE_STEM)
-    _stabilization_fig
+    _combined_bare_fig = plot_cv_and_stabilization(
+        cv_by_subsample_df,
+        convergence_n_table,
+        cv_threshold=CV_THRESHOLD,
+        cv_title="CV across subsample sizes (95% CI)",
+        atlas_order=SWEEP_ATLASES,
+        atlas_display_names=ATLAS_DISPLAY_NAMES,
+        bare=True,
+    )
+    save_figure(
+        _combined_bare_fig,
+        CV_STABILIZATION_BARE_FIGURE_STEM,
+        width_mm=STABILITY_FIGURE_WIDTH_MM,
+    )
+    mo.vstack([_combined_fig, _combined_bare_fig])
     return
 
 

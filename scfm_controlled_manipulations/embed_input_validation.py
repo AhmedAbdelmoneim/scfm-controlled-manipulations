@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 import json
 from pathlib import Path
+import pickle
+import re
 from typing import Iterable, Mapping, Sequence
 
 import anndata as ad
@@ -14,6 +16,7 @@ import pandas as pd
 import scipy.sparse as sp
 
 from scfm_controlled_manipulations.fm_gene_resolver import _looks_like_ensembl_id
+from scfm_controlled_manipulations.qc import observation_total_counts
 
 _ENSEMBL_COL_CANDIDATES = (
     "ensembl_id",
@@ -33,7 +36,17 @@ _SYMBOL_COL_CANDIDATES = (
 )
 _EMBED_OUTPUT_SUFFIXES = ("_embeddings.h5ad", "_emb.h5ad")
 
-_ENSEMBL_MODELS = ("geneformer", "scconcept")
+_ENSEMBL_MODELS = frozenset({"geneformer", "scconcept"})
+_SYMBOL_INTERSECTION_MODELS = frozenset({"scimilarity", "scgpt"})
+_SPECIAL_TOKEN_RE = re.compile(r"^<.*>$")
+
+# Absolute gene-intersection gates aligned with transcriptomic-fms embed failures.
+DEFAULT_MIN_INTERSECTION_GENES: dict[str, int] = {
+    "scimilarity": 5000,
+    "scgpt": 5000,
+    "geneformer": 1,
+    "scconcept": 1,
+}
 
 
 class Level(str, Enum):
@@ -137,6 +150,28 @@ def check_raw_counts_in_x(x: sp.spmatrix | np.ndarray) -> list[Finding]:
     return findings
 
 
+def check_zero_count_cells(adata: ad.AnnData, *, max_sample_names: int = 5) -> list[Finding]:
+    """Flag cells with zero total counts (breaks scFoundation and other count-based embedders)."""
+    findings: list[Finding] = []
+    totals = observation_total_counts(adata)
+    zero_mask = totals <= 0
+    n_zero = int(zero_mask.sum())
+    n_total = len(totals)
+    if n_zero == 0:
+        return findings
+
+    frac = n_zero / n_total if n_total else 0.0
+    sample = adata.obs_names[zero_mask][:max_sample_names].astype(str).tolist()
+    sample_txt = f"; examples: {', '.join(sample)}" if sample else ""
+    findings.append(
+        Finding(
+            Level.ERROR,
+            f"{n_zero}/{n_total} cells have zero total counts ({frac:.1%}){sample_txt}",
+        )
+    )
+    return findings
+
+
 def extract_gene_symbols(adata: ad.AnnData) -> list[str]:
     """Mirror transcriptomic_fms BaseEmbeddingModel._get_gene_symbols priority."""
     col = _first_var_column(adata, _SYMBOL_COL_CANDIDATES)
@@ -190,6 +225,131 @@ def load_gene_list_file(path: Path) -> list[str]:
     return lines
 
 
+def _normalize_ensembl_set(genes: Iterable[str]) -> set[str]:
+    return {
+        str(gene).strip().split(".", maxsplit=1)[0]
+        for gene in genes
+        if str(gene).strip()
+        and str(gene).strip().lower() != "nan"
+        and not _SPECIAL_TOKEN_RE.match(str(gene).strip())
+    }
+
+
+def _read_pickle_keys(path: Path) -> list[str]:
+    with path.open("rb") as handle:
+        data = pickle.load(handle)
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected pickle dictionary in {path}, got {type(data).__name__}")
+    return [str(key) for key in data if not _SPECIAL_TOKEN_RE.match(str(key))]
+
+
+def _read_text_genes(path: Path) -> list[str]:
+    return [
+        line.strip()
+        for line in path.read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+
+
+def _fm_package_root(fm_repo: Path) -> Path:
+    fm_repo = fm_repo.expanduser().resolve()
+    package_root = fm_repo / "transcriptomic_fms"
+    return package_root if package_root.is_dir() else fm_repo
+
+
+def _vocabs_dir(fm_repo: Path) -> Path:
+    return _fm_package_root(fm_repo) / "models" / "vocabs"
+
+
+def _find_scimilarity_gene_list_path(fm_repo: Path) -> Path | None:
+    fm_repo = fm_repo.expanduser().resolve()
+    for candidate in (
+        fm_repo / "models" / "scimilarity" / "gene_order.tsv",
+        _fm_package_root(fm_repo) / "models" / "scimilarity" / "gene_order.tsv",
+    ):
+        if candidate.is_file():
+            return candidate
+    for path in fm_repo.rglob("gene_order.tsv"):
+        if "scimilarity" in str(path).lower():
+            return path
+    fallback = _vocabs_dir(fm_repo) / "scimilarity_vocab.tsv"
+    return fallback if fallback.is_file() else None
+
+
+def load_bundled_model_gene_lists_from_repo(
+    fm_repo: Path,
+    *,
+    models: Sequence[str] | None = None,
+) -> dict[str, list[str]]:
+    """Load bundled FM vocabs from a transcriptomic-fms checkout."""
+    vocabs_dir = _vocabs_dir(fm_repo)
+    if not vocabs_dir.is_dir():
+        return {}
+
+    requested = {model.lower() for model in models} if models else None
+    loaders = {
+        "scgpt": lambda: load_gene_list_file(vocabs_dir / "scgpt_vocab.json"),
+        "scfoundation": lambda: (
+            pd.read_csv(vocabs_dir / "scfoundation_vocab.tsv", sep="\t")["gene_name"]
+            .dropna()
+            .astype(str)
+            .tolist()
+        ),
+        "scconcept": lambda: (
+            pd.read_csv(vocabs_dir / "scconcept_vocab.csv")["gene_id"]
+            .dropna()
+            .astype(str)
+            .tolist()
+        ),
+        "geneformer": lambda: _read_pickle_keys(
+            vocabs_dir / "geneformer_vocab" / "token_dictionary_gc30M.pkl"
+        ),
+    }
+
+    model_names = sorted(requested) if requested else sorted({"scimilarity", *loaders})
+    lists: dict[str, list[str]] = {}
+    for model in model_names:
+        if model == "scimilarity":
+            sim_path = _find_scimilarity_gene_list_path(fm_repo)
+            if sim_path is None:
+                continue
+            lists[model] = _read_text_genes(sim_path)
+            continue
+        loader = loaders.get(model)
+        if loader is None:
+            continue
+        path_required = {
+            "scgpt": vocabs_dir / "scgpt_vocab.json",
+            "scfoundation": vocabs_dir / "scfoundation_vocab.tsv",
+            "scconcept": vocabs_dir / "scconcept_vocab.csv",
+            "geneformer": vocabs_dir / "geneformer_vocab" / "token_dictionary_gc30M.pkl",
+        }
+        required_path = path_required.get(model)
+        if required_path is None or not required_path.is_file():
+            continue
+        lists[model] = loader()
+    return lists
+
+
+def parse_min_intersection_arg(spec: str) -> tuple[str, int]:
+    if "=" not in spec:
+        raise ValueError(f"Expected MODEL=N, got: {spec!r}")
+    name, raw_value = spec.split("=", maxsplit=1)
+    name = name.strip().lower()
+    if not name:
+        raise ValueError(f"Empty model name in: {spec!r}")
+    return name, int(raw_value.strip())
+
+
+def resolve_min_intersection_genes(
+    overrides: Mapping[str, int] | None = None,
+) -> dict[str, int]:
+    thresholds = dict(DEFAULT_MIN_INTERSECTION_GENES)
+    if overrides:
+        thresholds.update({k.lower(): int(v) for k, v in overrides.items()})
+    return thresholds
+
+
 def discover_fm_gene_lists(
     fm_repo: Path,
     *,
@@ -232,6 +392,29 @@ def parse_gene_list_arg(spec: str) -> tuple[str, Path]:
     if not name:
         raise ValueError(f"Empty model name in: {spec!r}")
     return name, Path(raw_path.strip())
+
+
+def _close_h5ad(adata: ad.AnnData) -> None:
+    """Close a backed AnnData file handle if one is open."""
+    file = getattr(adata, "file", None)
+    if file is not None:
+        file.close()
+
+
+def prepare_model_vocab_sets(
+    model_gene_lists: Mapping[str, Sequence[str]],
+) -> dict[str, tuple[str, set[str]]]:
+    """Pre-normalize model vocabs once for reuse across many files."""
+    prepared: dict[str, tuple[str, set[str]]] = {}
+    for model, genes in model_gene_lists.items():
+        model_key = model.lower()
+        if model_key == "hvg":
+            continue
+        if model_key in _ENSEMBL_MODELS:
+            prepared[model_key] = ("ensembl", _normalize_ensembl_set(genes))
+        else:
+            prepared[model_key] = ("symbol", _normalize_gene_set(genes, uppercase=True))
+    return prepared
 
 
 def check_structure(adata: ad.AnnData) -> list[Finding]:
@@ -352,60 +535,105 @@ def check_model_gene_overlap(
     *,
     min_symbol_overlap: float = 0.1,
     min_ensembl_overlap: float = 0.1,
+    min_intersection_genes: Mapping[str, int] | None = None,
+    prepared_vocab_sets: Mapping[str, tuple[str, set[str]]] | None = None,
 ) -> list[Finding]:
-    """Report overlap between file genes and optional per-model reference lists."""
+    """Report overlap between file genes and per-model reference vocabularies."""
     findings: list[Finding] = []
     if not model_gene_lists:
         return findings
 
-    file_symbols = _normalize_gene_set(extract_gene_symbols(adata))
-    file_symbols_upper = _normalize_gene_set(file_symbols, uppercase=True)
-    file_ensembl = {
-        str(v).split(".", maxsplit=1)[0]
-        for v in extract_ensembl_ids(adata)
-        if str(v).strip() and str(v).lower() != "nan"
-    }
+    intersection_thresholds = resolve_min_intersection_genes(min_intersection_genes)
+    file_symbols_upper = _normalize_gene_set(extract_gene_symbols(adata), uppercase=True)
+    file_ensembl = _normalize_ensembl_set(extract_ensembl_ids(adata))
 
-    for model, genes in model_gene_lists.items():
+    if prepared_vocab_sets is None:
+        prepared_vocab_sets = prepare_model_vocab_sets(model_gene_lists)
+
+    for model in model_gene_lists:
         model = model.lower()
-        ref = _normalize_gene_set(genes)
-        if not ref:
+        if model == "hvg":
+            continue
+
+        prepared = prepared_vocab_sets.get(model)
+        if prepared is None:
             findings.append(Finding(Level.WARN, f"{model}: gene list is empty"))
             continue
 
-        if model in _ENSEMBL_MODELS:
-            ref_ens = {str(g).split(".", maxsplit=1)[0] for g in ref}
-            overlap = len(file_ensembl & ref_ens) / len(ref_ens)
-            metric = "Ensembl IDs"
-            threshold = min_ensembl_overlap
-        else:
-            ref_upper = _normalize_gene_set(ref, uppercase=True)
-            overlap = len(file_symbols_upper & ref_upper) / len(ref_upper)
-            metric = "gene symbols"
-            threshold = min_symbol_overlap
+        kind, ref_set = prepared
+        if not ref_set:
+            findings.append(Finding(Level.WARN, f"{model}: gene list is empty"))
+            continue
 
-        pct = 100.0 * overlap
-        if overlap < threshold:
+        if kind == "ensembl":
+            ref_ens = ref_set
+            n_matched = len(file_ensembl & ref_ens)
+            min_required = intersection_thresholds.get(model, 0)
+            overlap_frac = n_matched / len(ref_ens) if ref_ens else 0.0
+            detail = (
+                f"{n_matched} dataset Ensembl IDs matched in {model} vocab "
+                f"({len(ref_ens)} vocab genes)"
+            )
+            if min_required > 0 and n_matched < min_required:
+                findings.append(
+                    Finding(
+                        Level.ERROR,
+                        f"{model}: {n_matched}/{min_required} required genes matched; {detail}",
+                    )
+                )
+            elif overlap_frac < min_ensembl_overlap:
+                findings.append(
+                    Finding(
+                        Level.ERROR,
+                        f"{model}: only {100.0 * overlap_frac:.1f}% vocab overlap; {detail}",
+                    )
+                )
+            elif overlap_frac < 0.5:
+                findings.append(
+                    Finding(
+                        Level.WARN, f"{model}: {100.0 * overlap_frac:.1f}% vocab overlap; {detail}"
+                    )
+                )
+            else:
+                findings.append(
+                    Finding(
+                        Level.OK, f"{model}: {100.0 * overlap_frac:.1f}% vocab overlap; {detail}"
+                    )
+                )
+            continue
+
+        ref_upper = ref_set
+        n_matched = len(file_symbols_upper & ref_upper)
+        min_required = intersection_thresholds.get(model)
+        overlap_frac = n_matched / len(ref_upper) if ref_upper else 0.0
+        detail = (
+            f"{n_matched} dataset gene symbols matched in {model} vocab "
+            f"({len(ref_upper)} vocab genes)"
+        )
+
+        if min_required is not None and n_matched < min_required:
             findings.append(
                 Finding(
                     Level.ERROR,
-                    f"{model}: only {pct:.1f}% of model {metric} found in file "
-                    f"({len(ref)} reference genes)",
+                    f"{model}: {n_matched}/{min_required} required genes matched; {detail}",
                 )
             )
-        elif overlap < 0.5:
+        elif overlap_frac < min_symbol_overlap:
             findings.append(
                 Finding(
-                    Level.WARN,
-                    f"{model}: {pct:.1f}% of model {metric} found in file",
+                    Level.ERROR,
+                    f"{model}: only {100.0 * overlap_frac:.1f}% vocab overlap; {detail}",
+                )
+            )
+        elif overlap_frac < 0.5:
+            findings.append(
+                Finding(
+                    Level.WARN, f"{model}: {100.0 * overlap_frac:.1f}% vocab overlap; {detail}"
                 )
             )
         else:
             findings.append(
-                Finding(
-                    Level.OK,
-                    f"{model}: {pct:.1f}% of model {metric} found in file",
-                )
+                Finding(Level.OK, f"{model}: {100.0 * overlap_frac:.1f}% vocab overlap; {detail}")
             )
     return findings
 
@@ -418,6 +646,8 @@ def validate_h5ad_file(
     model_gene_lists: Mapping[str, Sequence[str]] | None = None,
     min_symbol_overlap: float = 0.1,
     min_ensembl_overlap: float = 0.1,
+    min_intersection_genes: Mapping[str, int] | None = None,
+    prepared_vocab_sets: Mapping[str, tuple[str, set[str]]] | None = None,
 ) -> FileReport:
     report = FileReport(path=path)
     try:
@@ -429,6 +659,8 @@ def validate_h5ad_file(
     for finding in check_structure(adata):
         _add(report, finding.level, finding.message)
     for finding in check_raw_counts_in_x(adata.X):
+        _add(report, finding.level, finding.message)
+    for finding in check_zero_count_cells(adata):
         _add(report, finding.level, finding.message)
     for finding in check_gene_metadata(
         adata,
@@ -454,6 +686,8 @@ def validate_h5ad_file(
             model_gene_lists,
             min_symbol_overlap=min_symbol_overlap,
             min_ensembl_overlap=min_ensembl_overlap,
+            min_intersection_genes=min_intersection_genes,
+            prepared_vocab_sets=prepared_vocab_sets,
         ):
             if finding.level != Level.OK:
                 _add(report, finding.level, finding.message)
@@ -490,6 +724,7 @@ def load_model_gene_lists(
     fm_repo: Path | None = None,
     gene_list_specs: Sequence[str] = (),
     manipulations_dir: Path | None = None,
+    models: Sequence[str] | None = None,
 ) -> dict[str, list[str]]:
     lists: dict[str, list[str]] = {}
 
@@ -498,6 +733,32 @@ def load_model_gene_lists(
         lists[name] = load_gene_list_file(path)
 
     if fm_repo is not None:
+        bundled: dict[str, list[str]] = {}
+        try:
+            from transcriptomic_fms.validation.embed_inputs import (
+                load_bundled_model_gene_lists as fm_load_bundled,
+            )
+
+            vocabs_dir = _vocabs_dir(fm_repo)
+            if vocabs_dir.is_dir():
+                bundled = fm_load_bundled(models=models, vocabs_dir=vocabs_dir)
+        except ImportError:
+            bundled = load_bundled_model_gene_lists_from_repo(fm_repo, models=models)
+        else:
+            if not bundled:
+                bundled = load_bundled_model_gene_lists_from_repo(fm_repo, models=models)
+
+        sim_path = _find_scimilarity_gene_list_path(fm_repo)
+        if sim_path is not None and (
+            models is None or "scimilarity" in {m.lower() for m in models}
+        ):
+            bundled["scimilarity"] = _read_text_genes(sim_path)
+
+        for model, genes in bundled.items():
+            if model not in lists:
+                lists[model] = genes
+
+        # Legacy fallbacks for older checkout layouts.
         for model, path in discover_fm_gene_lists(fm_repo).items():
             if model not in lists:
                 lists[model] = load_gene_list_file(path)
@@ -506,6 +767,10 @@ def load_model_gene_lists(
         hvg = manipulations_dir / "hvg.txt"
         if hvg.is_file() and "hvg" not in lists:
             lists["hvg"] = load_gene_list_file(hvg)
+
+    if models is not None:
+        allowed = {model.lower() for model in models}
+        lists = {name: genes for name, genes in lists.items() if name.lower() in allowed}
 
     return lists
 
@@ -557,7 +822,7 @@ def check_cross_file_consistency(
         ref = ad.read_h5ad(ref_path, backed="r")
         ref_obs = list(ref.obs_names)
         ref_var = list(ref.var_names)
-        ref.close()
+        _close_h5ad(ref)
     except Exception as exc:
         return [Finding(Level.ERROR, f"Cannot read reference {ref_path.name}: {exc}")]
 
@@ -572,7 +837,7 @@ def check_cross_file_consistency(
             adata = ad.read_h5ad(path, backed="r")
             obs = list(adata.obs_names)
             var = list(adata.var_names)
-            adata.file.close()
+            _close_h5ad(adata)
         except Exception as exc:
             findings.append(
                 Finding(Level.ERROR, f"{path.name}: cannot read for cross-check: {exc}")
@@ -618,10 +883,13 @@ def validate_directory(
     model_gene_lists: Mapping[str, Sequence[str]] | None = None,
     min_symbol_overlap: float = 0.1,
     min_ensembl_overlap: float = 0.1,
+    min_intersection_genes: Mapping[str, int] | None = None,
 ) -> tuple[list[FileReport], int]:
     paths = iter_h5ad_paths(directory)
     if not paths:
         raise FileNotFoundError(f"No .h5ad files found in {directory}")
+
+    prepared_vocab_sets = prepare_model_vocab_sets(model_gene_lists) if model_gene_lists else None
 
     reports = [
         validate_h5ad_file(
@@ -631,6 +899,8 @@ def validate_directory(
             model_gene_lists=model_gene_lists,
             min_symbol_overlap=min_symbol_overlap,
             min_ensembl_overlap=min_ensembl_overlap,
+            min_intersection_genes=min_intersection_genes,
+            prepared_vocab_sets=prepared_vocab_sets,
         )
         for path in paths
     ]

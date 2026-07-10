@@ -1,0 +1,8 @@
+{
+  "dataset_id": "dynverse__D48__cell-cycle_buettner",
+  "n_cells": 264,
+  "n_genes": 6166,
+  "n_cell_types": 3,
+  "n_batches": 0,
+  "cell_type_column": "cell_type"
+}

@@ -1,0 +1,21 @@
+{
+  "dataset_id": "dynverse__D20a__hematopoiesis-gates_olsson",
+  "source_dir": "/tmp/dashboard_bundle_staging/dynverse__D20a__hematopoiesis-gates_olsson",
+  "exported_at": "2026-07-10T03:17:17.734439+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept"
+  ],
+  "n_rows": 1680,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782849138876469123,
+    "geneformer_trajectory_metrics.csv": 1782759651392581008,
+    "pca_metrics.csv": 1782849110919085884,
+    "pca_trajectory_metrics.csv": 1782759650993575515,
+    "scconcept_metrics.csv": 1782849167291858237,
+    "scconcept_trajectory_metrics.csv": 1782759651803586655
+  }
+}

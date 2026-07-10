@@ -1,0 +1,9 @@
+{
+  "dataset_id": "cellxgene__D12__0b4a15a7-4e9e-4555-9733-2423e5c66469__single_cell_rna_seq_data_from_normal_adult_kidney_tissue",
+  "n_cells": 5000,
+  "n_genes": 19756,
+  "n_cell_types": 28,
+  "n_batches": 18,
+  "cell_type_column": "cell_type",
+  "batch_column": "batch"
+}

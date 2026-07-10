@@ -1,0 +1,9 @@
+{
+  "dataset_id": "ebdata",
+  "n_cells": 5000,
+  "n_genes": 20533,
+  "n_cell_types": 0,
+  "n_batches": 5,
+  "batch_column": "batch",
+  "cell_type_column_configured": "cell_type"
+}

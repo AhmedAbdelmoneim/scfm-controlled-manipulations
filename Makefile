@@ -101,7 +101,9 @@ validate-embed-inputs:
 		--dir "$(or $(MANIPULATIONS_DIR),$(CURDIR)/results/manipulations)" \
 		$(if $(CONFIG),--config $(CONFIG),) \
 		$(if $(FM_REPO),--fm-repo $(FM_REPO),) \
-		$(foreach spec,$(GENE_LIST),--gene-list $(spec))
+		$(if $(MODELS),--models $(MODELS),) \
+		$(foreach spec,$(GENE_LIST),--gene-list $(spec)) \
+		$(foreach spec,$(MIN_INTERSECTION_GENES),--min-intersection-genes $(spec))
 
 ## Run unit tests
 .PHONY: test

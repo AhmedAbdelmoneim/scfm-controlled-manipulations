@@ -1,0 +1,9 @@
+{
+  "dataset_id": "cellxgene__D06__b57462e3-1df5-463a-a3fa-4d67b93ef087__spinal_cord_dataset",
+  "n_cells": 5000,
+  "n_genes": 19261,
+  "n_cell_types": 13,
+  "n_batches": 12,
+  "cell_type_column": "cell_type",
+  "batch_column": "batch"
+}

@@ -1,0 +1,24 @@
+{
+  "dataset_id": "cellxgene__D06__b57462e3-1df5-463a-a3fa-4d67b93ef087__spinal_cord_dataset",
+  "source_dir": "/tmp/dashboard_bundle_staging/cellxgene__D06__b57462e3-1df5-463a-a3fa-4d67b93ef087__spinal_cord_dataset",
+  "exported_at": "2026-07-10T03:16:25.930510+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3348,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1783435903554375287,
+    "pca_metrics.csv": 1782771681528964210,
+    "scconcept_metrics.csv": 1782772765467819398,
+    "scfoundation_metrics.csv": 1783436931743455194,
+    "scgpt_metrics.csv": 1782771805366661728,
+    "scimilarity_metrics.csv": 1782772643210146412
+  }
+}

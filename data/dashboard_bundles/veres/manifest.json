@@ -1,0 +1,30 @@
+{
+  "dataset_id": "veres",
+  "source_dir": "/tmp/dashboard_bundle_staging/veres",
+  "exported_at": "2026-07-10T03:17:47.304698+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3360,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782787848778239587,
+    "geneformer_trajectory_metrics.csv": 1782759539792046117,
+    "pca_metrics.csv": 1783469631802912579,
+    "pca_trajectory_metrics.csv": 1782759513915690237,
+    "scconcept_metrics.csv": 1782788746812549404,
+    "scconcept_trajectory_metrics.csv": 1782759611748035761,
+    "scfoundation_metrics.csv": 1782788557544954686,
+    "scfoundation_trajectory_metrics.csv": 1782759587917708014,
+    "scgpt_metrics.csv": 1782787766153107232,
+    "scgpt_trajectory_metrics.csv": 1782759528518891080,
+    "scimilarity_metrics.csv": 1782788624607874069,
+    "scimilarity_trajectory_metrics.csv": 1782759597304837122
+  }
+}

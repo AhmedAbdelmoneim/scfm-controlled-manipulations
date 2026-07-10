@@ -12,7 +12,9 @@ import scipy.sparse as sp
 
 from scfm_controlled_manipulations.embed_input_validation import (
     Level,
+    check_model_gene_overlap,
     check_raw_counts_in_x,
+    check_zero_count_cells,
     load_gene_list_file,
     validate_directory,
     validate_h5ad_file,
@@ -45,12 +47,43 @@ class TestEmbedInputValidation(unittest.TestCase):
         findings = check_raw_counts_in_x(x)
         self.assertTrue(any(f.level == Level.ERROR for f in findings))
 
+    def test_zero_count_cells_passes_when_all_positive(self) -> None:
+        adata = _make_valid_adata()
+        findings = check_zero_count_cells(adata)
+        self.assertEqual(findings, [])
+
+    def test_zero_count_cells_fails_on_empty_cell(self) -> None:
+        adata = _make_valid_adata()
+        zero_row = np.zeros((1, adata.n_vars), dtype=np.float32)
+        adata = ad.concat(
+            [adata, ad.AnnData(X=sp.csr_matrix(zero_row), obs={"batch": ["b"]}, var=adata.var)],
+            join="outer",
+        )
+        adata.obs_names = [f"cell{i}" for i in range(adata.n_obs)]
+        findings = check_zero_count_cells(adata)
+        self.assertTrue(any(f.level == Level.ERROR for f in findings))
+        self.assertTrue(any("zero total counts" in f.message for f in findings))
+
     def test_validate_good_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "reference.h5ad"
             _make_valid_adata().write_h5ad(path)
             report = validate_h5ad_file(path)
             self.assertEqual(report.worst_level, Level.OK)
+
+    def test_validate_detects_zero_count_cells(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            adata = _make_valid_adata()
+            zero_row = np.zeros((1, adata.n_vars), dtype=np.float32)
+            adata = ad.concat(
+                [adata, ad.AnnData(X=sp.csr_matrix(zero_row), obs={"batch": ["b"]}, var=adata.var)],
+                join="outer",
+            )
+            adata.obs_names = [f"cell{i}" for i in range(adata.n_obs)]
+            path = Path(tmp) / "bad.h5ad"
+            adata.write_h5ad(path)
+            report = validate_h5ad_file(path)
+            self.assertEqual(report.worst_level, Level.ERROR)
 
     def test_validate_detects_ensembl_var_names(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -71,8 +104,29 @@ class TestEmbedInputValidation(unittest.TestCase):
                 path,
                 model_gene_lists={"scgpt": load_gene_list_file(gene_list_path)},
                 min_symbol_overlap=0.9,
+                min_intersection_genes={"scgpt": 0},
             )
             self.assertEqual(report.worst_level, Level.ERROR)
+
+    def test_scimilarity_absolute_overlap_failure(self) -> None:
+        adata = _make_valid_adata(n_vars=20)
+        vocab = [f"GENE{i}" for i in range(20)] + [f"EXTRA{i}" for i in range(6000)]
+        findings = check_model_gene_overlap(
+            adata,
+            {"scimilarity": vocab},
+            min_intersection_genes={"scimilarity": 5000},
+        )
+        self.assertTrue(any(f.level == Level.ERROR for f in findings))
+        self.assertTrue(any("20/5000" in f.message for f in findings))
+
+    def test_scconcept_zero_ensembl_overlap_failure(self) -> None:
+        adata = _make_valid_adata()
+        findings = check_model_gene_overlap(
+            adata,
+            {"scconcept": ["ENSG99999999999", "ENSG88888888888"]},
+            min_intersection_genes={"scconcept": 1},
+        )
+        self.assertTrue(any(f.level == Level.ERROR for f in findings))
 
     def test_validate_directory_exit_code(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,0 +1,24 @@
+{
+  "dataset_id": "cellxgene__D04__e2a00644-0a48-4815-ae87-d562045114f5__brain_dataset",
+  "source_dir": "/tmp/dashboard_bundle_staging/cellxgene__D04__e2a00644-0a48-4815-ae87-d562045114f5__brain_dataset",
+  "exported_at": "2026-07-10T03:16:16.793135+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3348,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782769702819842517,
+    "pca_metrics.csv": 1782769496709017703,
+    "scconcept_metrics.csv": 1782770418882661181,
+    "scfoundation_metrics.csv": 1783435452321268085,
+    "scgpt_metrics.csv": 1783434647398311073,
+    "scimilarity_metrics.csv": 1782770294150950857
+  }
+}
