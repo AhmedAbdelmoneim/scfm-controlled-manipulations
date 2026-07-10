@@ -1,0 +1,9 @@
+{
+  "dataset_id": "hspc_ifna",
+  "n_cells": 5000,
+  "n_genes": 16267,
+  "n_cell_types": 12,
+  "n_batches": 4,
+  "cell_type_column": "cell_type",
+  "batch_column": "batch"
+}

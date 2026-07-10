@@ -1,0 +1,24 @@
+{
+  "dataset_id": "immune_all_human",
+  "source_dir": "/tmp/dashboard_bundle_staging/immune_all_human",
+  "exported_at": "2026-07-10T03:17:36.240143+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3348,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782785309960446951,
+    "pca_metrics.csv": 1782785104684633688,
+    "scconcept_metrics.csv": 1782786021207194430,
+    "scfoundation_metrics.csv": 1783434745665639360,
+    "scgpt_metrics.csv": 1782785227643318811,
+    "scimilarity_metrics.csv": 1782785897948505196
+  }
+}

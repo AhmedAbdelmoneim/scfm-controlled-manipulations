@@ -79,6 +79,16 @@ evaluate-generated:
 evaluate-scib:
 	@scripts/run_evaluate_scib.sh $(CONFIG)
 
+## Reference-only trajectory metrics into results_dir/evaluation/{model}_trajectory_metrics.csv
+.PHONY: evaluate-trajectory
+evaluate-trajectory:
+	@scripts/run_evaluate_trajectory.sh $(CONFIG)
+
+## Reference-only enabled benchmarks across all datasets (foreground; pass ARGS="--dry-run")
+.PHONY: evaluate-reference-benchmarks
+evaluate-reference-benchmarks:
+	@scripts/run_reference_benchmarks.sh --config $(CONFIG) $(ARGS)
+
 ## Profile evaluate on a synthetic fixture (see scripts/benchmark_eval.py)
 .PHONY: benchmark-eval
 benchmark-eval:
@@ -91,7 +101,9 @@ validate-embed-inputs:
 		--dir "$(or $(MANIPULATIONS_DIR),$(CURDIR)/results/manipulations)" \
 		$(if $(CONFIG),--config $(CONFIG),) \
 		$(if $(FM_REPO),--fm-repo $(FM_REPO),) \
-		$(foreach spec,$(GENE_LIST),--gene-list $(spec))
+		$(if $(MODELS),--models $(MODELS),) \
+		$(foreach spec,$(GENE_LIST),--gene-list $(spec)) \
+		$(foreach spec,$(MIN_INTERSECTION_GENES),--min-intersection-genes $(spec))
 
 ## Run unit tests
 .PHONY: test

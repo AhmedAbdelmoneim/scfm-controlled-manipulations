@@ -1,0 +1,24 @@
+{
+  "dataset_id": "human_pbmc",
+  "source_dir": "/tmp/dashboard_bundle_staging/human_pbmc",
+  "exported_at": "2026-07-10T03:17:33.049967+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3348,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782783773520404467,
+    "pca_metrics.csv": 1782783593574940047,
+    "scconcept_metrics.csv": 1782784667761650284,
+    "scfoundation_metrics.csv": 1782784480874091122,
+    "scgpt_metrics.csv": 1783380530942122816,
+    "scimilarity_metrics.csv": 1783380596611025000
+  }
+}

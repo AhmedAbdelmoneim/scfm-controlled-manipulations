@@ -1,0 +1,23 @@
+{
+  "dataset_id": "dynverse__D17__NKT-differentiation_engel",
+  "source_dir": "/tmp/dashboard_bundle_staging/dynverse__D17__NKT-differentiation_engel",
+  "exported_at": "2026-07-10T03:17:11.298610+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scgpt"
+  ],
+  "n_rows": 1651,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782849041366132467,
+    "geneformer_trajectory_metrics.csv": 1782785527844433008,
+    "pca_metrics.csv": 1782849012770740488,
+    "pca_trajectory_metrics.csv": 1782785527295425479,
+    "scconcept_metrics.csv": 1782849069612519666,
+    "scconcept_trajectory_metrics.csv": 1782785528264438762,
+    "scgpt_trajectory_metrics.csv": 1782846804249487332
+  }
+}

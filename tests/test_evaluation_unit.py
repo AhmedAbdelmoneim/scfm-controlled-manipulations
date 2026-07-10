@@ -47,6 +47,50 @@ class PathLayoutTest(unittest.TestCase):
             Path("/data/manipulations/gene_shuffle_d9d8843bc9e3.h5ad"),
         )
 
+    def test_run_evaluate_skips_model_with_missing_reference_embedding(self) -> None:
+        from scfm_controlled_manipulations.evaluation.run import run_evaluate
+        from scfm_controlled_manipulations.io import intervention_id
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results_dir = root / "results"
+            manip_dir = results_dir / "manipulations"
+            emb_root = root / "embeddings"
+            manip_dir.mkdir(parents=True)
+            (emb_root / "pca").mkdir(parents=True)
+
+            obs_names = ["cell_0", "cell_1", "cell_2"]
+            obs = pd.DataFrame(index=obs_names)
+            var = pd.DataFrame(index=["gene_0", "gene_1"])
+            counts = sp.csr_matrix(np.ones((3, 2), dtype=np.float32))
+            ad_ref = ad.AnnData(X=counts, obs=obs.copy(), var=var.copy())
+            ad_ref.write_h5ad(manip_dir / "reference.h5ad")
+
+            specs = [{"name": "downsample", "kwargs": {"fraction": 0.5}}]
+            iid = intervention_id("downsample", {"fraction": 0.5})
+            ad_man = ad.AnnData(X=counts.copy(), obs=obs.copy(), var=var.copy())
+            ad_man.write_h5ad(manip_dir / f"{iid}.h5ad")
+            ad_emb_man = ad.AnnData(
+                X=np.ones((3, 2), dtype=np.float32),
+                obs=obs.copy(),
+            )
+            ad_emb_man.write_h5ad(emb_root / "pca" / f"pca_{iid}.h5ad")
+
+            cfg = {
+                "results_dir": str(results_dir),
+                "embeddings_root": str(emb_root),
+                "interventions": specs,
+                "models": ["pca"],
+                "reference_intervention_id": "reference",
+                "seed": 0,
+                "evaluation": {
+                    "dataset_id": "toy",
+                    "evaluation_workers": 1,
+                },
+            }
+            run_evaluate(cfg)
+            self.assertFalse((results_dir / "evaluation" / "pca_metrics.csv").exists())
+
 
 class SweepTest(unittest.TestCase):
     def test_expand_cartesian(self) -> None:
@@ -174,8 +218,96 @@ class CellBatchMetricsTest(unittest.TestCase):
                 cell_type_col=None,
                 batch_col="batch",
                 n_cells=80,
+                enable_bio=True,
+                enable_batch=False,
             )
             self.assertEqual(rows, [])
+
+    def test_bio_only_uses_dummy_batch_metadata(self) -> None:
+        from unittest import mock
+
+        from scfm_controlled_manipulations.evaluation.data import load_manipulation_counts
+        from scfm_controlled_manipulations.evaluation.metrics_cell_batch import (
+            compute_cell_batch_reference_rows,
+        )
+
+        bundle = self._toy_bundle(n=20)
+        obs = bundle.obs[["cell_type"]].copy()
+        fake_rows = [{"metric_category": "bio_conservation_metrics"}]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch(
+                "scfm_controlled_manipulations.evaluation.metrics_cell_batch._run_benchmarker_rows",
+                return_value=fake_rows,
+            ) as run_benchmark,
+        ):
+            results_dir = Path(tmp)
+            self._write_counts_fixture(results_dir, n=20, intervention_id="reference")
+            rows = compute_cell_batch_reference_rows(
+                counts=load_manipulation_counts(results_dir, "reference"),
+                mat=bundle.emb_ref[:20],
+                obs_df=obs,
+                space_label="embedding_reference",
+                dataset_id="toy",
+                model="m",
+                intervention_id="reference",
+                intervention_name="reference",
+                seed=0,
+                cell_type_col="cell_type",
+                batch_col=None,
+                n_cells=20,
+                enable_bio=True,
+                enable_batch=False,
+            )
+        self.assertEqual(rows, fake_rows)
+        kwargs = run_benchmark.call_args.kwargs
+        self.assertEqual(kwargs["cell_type_col"], "cell_type")
+        self.assertEqual(kwargs["batch_col"], "__scfm_dummy_batch")
+        self.assertTrue(kwargs["enable_bio"])
+        self.assertFalse(kwargs["enable_batch"])
+
+    def test_batch_only_uses_dummy_cell_type_metadata(self) -> None:
+        from unittest import mock
+
+        from scfm_controlled_manipulations.evaluation.data import load_manipulation_counts
+        from scfm_controlled_manipulations.evaluation.metrics_cell_batch import (
+            compute_cell_batch_reference_rows,
+        )
+
+        bundle = self._toy_bundle(n=20)
+        obs = bundle.obs[["batch"]].copy()
+        fake_rows = [{"metric_category": "batch_correction_metrics"}]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch(
+                "scfm_controlled_manipulations.evaluation.metrics_cell_batch._run_benchmarker_rows",
+                return_value=fake_rows,
+            ) as run_benchmark,
+        ):
+            results_dir = Path(tmp)
+            self._write_counts_fixture(results_dir, n=20, intervention_id="reference")
+            rows = compute_cell_batch_reference_rows(
+                counts=load_manipulation_counts(results_dir, "reference"),
+                mat=bundle.emb_ref[:20],
+                obs_df=obs,
+                space_label="embedding_reference",
+                dataset_id="toy",
+                model="m",
+                intervention_id="reference",
+                intervention_name="reference",
+                seed=0,
+                cell_type_col=None,
+                batch_col="batch",
+                n_cells=20,
+                enable_bio=False,
+                enable_batch=True,
+            )
+        self.assertEqual(rows, fake_rows)
+        kwargs = run_benchmark.call_args.kwargs
+        self.assertEqual(kwargs["cell_type_col"], "__scfm_dummy_label")
+        self.assertEqual(kwargs["batch_col"], "batch")
+        self.assertFalse(kwargs["enable_bio"])
+        self.assertTrue(kwargs["enable_batch"])
 
     def test_reference_rows_use_reference_intervention_id(self) -> None:
         from unittest import mock
@@ -200,9 +332,12 @@ class CellBatchMetricsTest(unittest.TestCase):
                 "seed": 0,
             }
         ]
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
-            "scfm_controlled_manipulations.evaluation.metrics_cell_batch._run_benchmarker_rows",
-            return_value=fake_rows,
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch(
+                "scfm_controlled_manipulations.evaluation.metrics_cell_batch._run_benchmarker_rows",
+                return_value=fake_rows,
+            ),
         ):
             results_dir = Path(tmp)
             self._write_counts_fixture(results_dir, n=60, intervention_id="reference")
@@ -318,10 +453,7 @@ class StructureMetricsTest(unittest.TestCase):
             intervention_name="reference",
             seed=0,
         )
-        emb_sl = df[
-            (df["space"] == "embedding")
-            & (df["metric_name"] == "viscore_local_sp")
-        ]
+        emb_sl = df[(df["space"] == "embedding") & (df["metric_name"] == "viscore_local_sp")]
         self.assertEqual(len(emb_sl), 1)
         self.assertAlmostEqual(float(emb_sl.iloc[0]["value_mean"]), 1.0, places=5)
 
@@ -371,8 +503,61 @@ class EmbeddingAlignmentTest(unittest.TestCase):
             obs={"cell_id": ["a", "b"]},
         )
         with self.assertRaises(ValueError):
-            dense_embedding_aligned_to_obs(
-                adata, pd.Index(["a", "b", "c"]), label="emb"
+            dense_embedding_aligned_to_obs(adata, pd.Index(["a", "b", "c"]), label="emb")
+
+    def test_dense_embedding_aligned_to_obs_allows_extra_embedding_cells(self) -> None:
+        import anndata as ad
+
+        from scfm_controlled_manipulations.evaluation.data import (
+            dense_embedding_aligned_to_obs,
+        )
+
+        adata = ad.AnnData(
+            X=np.array([[1.0], [2.0], [3.0]], dtype=np.float32),
+            obs={"cell_id": ["a", "b", "c"]},
+        )
+        adata.obs_names = ["a", "b", "c"]
+        aligned = dense_embedding_aligned_to_obs(
+            adata,
+            pd.Index(["c", "a"]),
+            label="emb_ref",
+            allow_extra_cells=True,
+        )
+        np.testing.assert_allclose(aligned.ravel(), [3.0, 1.0])
+
+    def test_reference_embedding_obs_alignment_allows_small_gaps(self) -> None:
+        from scfm_controlled_manipulations.evaluation.data import (
+            reference_embedding_obs_alignment,
+        )
+
+        reference_obs = pd.Index([f"c{i}" for i in range(10)])
+        embedding_obs = pd.Index([f"c{i}" for i in range(8)])
+        alignment = reference_embedding_obs_alignment(
+            reference_obs,
+            embedding_obs,
+            reference_label="target_obs",
+            embedding_label="emb_ref",
+            min_cell_coverage=0.99,
+            max_missing_cells=10,
+        )
+        self.assertEqual(len(alignment.shared_obs), 8)
+        self.assertEqual(len(alignment.missing_in_candidate), 2)
+
+    def test_reference_embedding_obs_alignment_rejects_large_gaps(self) -> None:
+        from scfm_controlled_manipulations.evaluation.data import (
+            reference_embedding_obs_alignment,
+        )
+
+        reference_obs = pd.Index([f"c{i}" for i in range(100)])
+        embedding_obs = pd.Index([f"c{i}" for i in range(50)])
+        with self.assertRaises(ValueError):
+            reference_embedding_obs_alignment(
+                reference_obs,
+                embedding_obs,
+                reference_label="target_obs",
+                embedding_label="emb_ref",
+                min_cell_coverage=0.99,
+                max_missing_cells=10,
             )
 
 
@@ -427,13 +612,11 @@ class StatsShiftMetricsTest(unittest.TestCase):
             pairwise_max_pairs=None,
         )
         paired = df[
-            (df["metric_name"] == "paired_cell_l2_norm")
-            & (df["space"] == "embedding")
+            (df["metric_name"] == "paired_cell_l2_norm") & (df["space"] == "embedding")
         ].iloc[0]
         self.assertAlmostEqual(paired["value_mean"], 1.0, places=5)
         cos_row = df[
-            (df["metric_name"] == "shift_pairwise_cosine")
-            & (df["space"] == "embedding")
+            (df["metric_name"] == "shift_pairwise_cosine") & (df["space"] == "embedding")
         ].iloc[0]
         self.assertAlmostEqual(cos_row["value_mean"], 1.0, places=5)
         self.assertNotIn("shift_dot_with_mean", df["metric_name"].values)
@@ -453,8 +636,7 @@ class StatsShiftMetricsTest(unittest.TestCase):
             seed=0,
         )
         col_ref = df[
-            (df["metric_name"] == "col_variance_ref")
-            & (df["space"] == "embedding")
+            (df["metric_name"] == "col_variance_ref") & (df["space"] == "embedding")
         ].iloc[0]
         self.assertIn("value_q25", col_ref.index)
         self.assertFalse(np.isnan(col_ref["value_mean"]))
@@ -475,19 +657,16 @@ class StatsShiftMetricsTest(unittest.TestCase):
             intervention_name="n",
             seed=0,
         )
-        col_ref = df[
-            (df["metric_name"] == "col_mean_ref")
-            & (df["space"] == "embedding")
-        ].iloc[0]
+        col_ref = df[(df["metric_name"] == "col_mean_ref") & (df["space"] == "embedding")].iloc[0]
         self.assertAlmostEqual(col_ref["value_mean"], float(np.mean(expected_means)), places=5)
         self.assertFalse(np.isnan(col_ref["value_mean"]))
 
     def test_reference_cache_idempotent(self) -> None:
-        from scfm_controlled_manipulations.evaluation.data import AlignedBundle
         from scfm_controlled_manipulations.evaluation.context import (
             DatasetEvaluateContext,
             ModelEvaluateContext,
         )
+        from scfm_controlled_manipulations.evaluation.data import AlignedBundle
         from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
             compute_embedding_shift,
             compute_embedding_stats,
@@ -605,10 +784,13 @@ class RunEvaluateScibTest(unittest.TestCase):
             sys.path.insert(0, str(root))
 
         from scripts.benchmark_eval import setup_fixture
+
         from scfm_controlled_manipulations.evaluation.run_scib import run_evaluate_scib
         from scfm_controlled_manipulations.io import evaluation_scib_metrics_csv_path
 
         config_path = root / "configs" / "experiments" / "atlases.yaml"
+        if not config_path.exists():
+            config_path = root / "configs" / "default.yaml"
         with tempfile.TemporaryDirectory() as tmp:
             fixture_root = Path(tmp)
             run_cfg = setup_fixture(
@@ -632,6 +814,261 @@ class RunEvaluateScibTest(unittest.TestCase):
             categories = set(df["metric_category"].unique())
             self.assertIn("bio_conservation_metrics", categories)
             self.assertIn("batch_correction_metrics", categories)
+
+    def test_run_evaluate_scib_uses_embedding_obs_directly(self) -> None:
+        import sys
+
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+
+        from scripts.benchmark_eval import setup_fixture
+
+        from scfm_controlled_manipulations.evaluation.run_scib import run_evaluate_scib
+        from scfm_controlled_manipulations.io import evaluation_scib_metrics_csv_path
+
+        config_path = root / "configs" / "experiments" / "atlases.yaml"
+        if not config_path.exists():
+            config_path = root / "configs" / "default.yaml"
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_root = Path(tmp)
+            run_cfg = setup_fixture(
+                fixture_root,
+                n_cells=80,
+                n_genes=120,
+                emb_dim=12,
+                n_cell_types=3,
+                n_batches=2,
+                config_path=config_path,
+                models=["pca"],
+                max_interventions=1,
+            )
+            emb_path = embedding_path(run_cfg["embeddings_root"], "pca", "reference")
+            ad_emb = ad.read_h5ad(emb_path)
+            ad_emb = ad_emb[ad_emb.obs_names[:-1]].copy()
+            ad_emb.write_h5ad(emb_path)
+
+            run_evaluate_scib(run_cfg)
+            df = pd.read_csv(evaluation_scib_metrics_csv_path(run_cfg["results_dir"], "pca"))
+            self.assertEqual(set(df["n_cells_total"]), {79})
+            self.assertEqual(set(df["n_cells_used"]), {79})
+            self.assertEqual(set(df["missing_in_embedding"]), {0})
+            self.assertTrue(np.allclose(df["cell_coverage"].astype(float), 1.0))
+
+
+class TrajectoryMetricsTest(unittest.TestCase):
+    def test_trajectory_rows_include_observed_and_null_summary(self) -> None:
+        from scfm_controlled_manipulations.evaluation.metrics_trajectory import (
+            compute_trajectory_reference_rows,
+        )
+
+        n_cells = 30
+        trajectory = np.repeat(np.arange(3), 10)
+        obs = pd.DataFrame({"trajectory": trajectory}, index=[f"cell_{i}" for i in range(n_cells)])
+        emb = np.column_stack(
+            [
+                np.linspace(0.0, 1.0, n_cells),
+                np.zeros(n_cells),
+            ]
+        ).astype(np.float32)
+
+        rows = compute_trajectory_reference_rows(
+            mat=emb,
+            obs_df=obs,
+            trajectory_key="trajectory",
+            dataset_id="toy",
+            model="pca",
+            intervention_id="reference",
+            intervention_name="reference",
+            space_label="embedding_reference",
+            seed=0,
+            n_neighbors=5,
+            n_dcs=3,
+            n_permutations=2,
+        )
+
+        df = pd.DataFrame(rows)
+        self.assertEqual(
+            set(df["metric_name"]), {"ordering_correlation_spearman", "frac_connected"}
+        )
+        score = df[df["metric_name"] == "ordering_correlation_spearman"].iloc[0]
+        self.assertTrue(np.isfinite(score["value_mean"]))
+        self.assertTrue(np.isfinite(score["null_mean"]))
+        self.assertTrue(np.isfinite(score["null_z"]))
+        self.assertTrue(np.isfinite(score["null_p_value"]))
+        self.assertEqual(score["metric_category"], "trajectory_metrics")
+        self.assertEqual(score["space"], "embedding_reference")
+
+
+class RunEvaluateTrajectoryTest(unittest.TestCase):
+    def test_run_evaluate_trajectory_writes_separate_csv(self) -> None:
+        import sys
+
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+
+        from scripts.benchmark_eval import setup_fixture
+
+        from scfm_controlled_manipulations.evaluation.run_trajectory import run_evaluate_trajectory
+        from scfm_controlled_manipulations.io import evaluation_trajectory_metrics_csv_path
+
+        config_path = root / "configs" / "experiments" / "atlases.yaml"
+        if not config_path.exists():
+            config_path = root / "configs" / "default.yaml"
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_root = Path(tmp)
+            run_cfg = setup_fixture(
+                fixture_root,
+                n_cells=60,
+                n_genes=120,
+                emb_dim=4,
+                n_cell_types=3,
+                n_batches=2,
+                config_path=config_path,
+                models=["pca"],
+                max_interventions=1,
+            )
+            run_cfg["evaluation"]["trajectory_n_neighbors"] = 5
+            run_cfg["evaluation"]["trajectory_n_dcs"] = 3
+            run_cfg["evaluation"]["trajectory_n_permutations"] = 2
+
+            emb_path = embedding_path(run_cfg["embeddings_root"], "pca", "reference")
+            ad_emb = ad.read_h5ad(emb_path)
+            trajectory = np.repeat(np.arange(3), ad_emb.n_obs // 3)
+            if trajectory.size < ad_emb.n_obs:
+                trajectory = np.concatenate(
+                    [trajectory, np.full(ad_emb.n_obs - trajectory.size, trajectory[-1])]
+                )
+            ad_emb.obs["trajectory"] = trajectory
+            ad_emb.X = np.column_stack(
+                [
+                    np.linspace(0.0, 1.0, ad_emb.n_obs),
+                    np.zeros((ad_emb.n_obs, ad_emb.n_vars - 1)),
+                ]
+            ).astype(np.float32)
+            ad_emb.write_h5ad(emb_path)
+
+            run_evaluate_trajectory(run_cfg)
+            out_path = evaluation_trajectory_metrics_csv_path(run_cfg["results_dir"], "pca")
+            self.assertTrue(out_path.is_file())
+            df = pd.read_csv(out_path)
+            self.assertFalse(df.empty)
+            self.assertTrue((df["intervention_id"] == "reference").all())
+            self.assertTrue((df["space"] == "embedding_reference").all())
+            self.assertEqual(set(df["metric_category"].unique()), {"trajectory_metrics"})
+            self.assertIn("ordering_correlation_spearman", set(df["metric_name"]))
+
+
+class ReferenceBenchmarksScriptTest(unittest.TestCase):
+    def test_dataset_tasks_and_config_are_derived_from_csv_and_template(self) -> None:
+        import sys
+
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+
+        from scripts.run_reference_benchmarks import (
+            DatasetBenchmarkTask,
+            build_dataset_config,
+            load_dataset_tasks,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = Path(tmp) / "datasets.csv"
+            pd.DataFrame(
+                [
+                    {
+                        "Dataset Name": "emt",
+                        "Cell type task": "FALSE",
+                        "Batch task": "TRUE",
+                        "Trajectory task": "TRUE",
+                    },
+                    {
+                        "Dataset Name": "unused",
+                        "Cell type task": "FALSE",
+                        "Batch task": "FALSE",
+                        "Trajectory task": "FALSE",
+                    },
+                ]
+            ).to_csv(csv_path, index=False)
+            tasks = load_dataset_tasks(csv_path)
+
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0].dataset_name, "emt")
+        self.assertFalse(tasks[0].cell_type_task)
+        self.assertTrue(tasks[0].batch_task)
+        self.assertTrue(tasks[0].trajectory_task)
+
+        template = {
+            "input_h5ad": "/data/<dataset_name>.h5ad",
+            "embeddings_root": "/old/<dataset_name>",
+            "manipulations_dir": "/old_man/<dataset_name>",
+            "results_dir": "/old_results/<dataset_name>",
+            "models": ["pca", "scgpt"],
+            "evaluation": {"dataset_id": "template", "cell_type_col": "cell_type"},
+        }
+        cfg = build_dataset_config(
+            template,
+            DatasetBenchmarkTask(
+                dataset_name="emt",
+                cell_type_task=False,
+                batch_task=True,
+                trajectory_task=True,
+            ),
+            embeddings_root=Path("/emb"),
+            manipulations_root=Path("/man"),
+            results_root=Path("/res"),
+            models=["pca"],
+        )
+        self.assertEqual(cfg["input_h5ad"], "/data/emt.h5ad")
+        self.assertEqual(cfg["embeddings_root"], "/emb/emt")
+        self.assertEqual(cfg["manipulations_dir"], "/man/emt")
+        self.assertEqual(cfg["results_dir"], "/res/emt")
+        self.assertEqual(cfg["models"], ["pca"])
+        self.assertEqual(cfg["evaluation"]["dataset_id"], "emt")
+        self.assertFalse(cfg["evaluation"]["scib_enable_bio"])
+        self.assertTrue(cfg["evaluation"]["scib_enable_batch"])
+
+    def test_missing_reference_outputs_skips_existing_metric_csvs(self) -> None:
+        import sys
+
+        root = Path(__file__).resolve().parents[1]
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+
+        from scripts.run_reference_benchmarks import (
+            DatasetBenchmarkTask,
+            missing_reference_outputs,
+        )
+
+        from scfm_controlled_manipulations.io import (
+            evaluation_scib_metrics_csv_path,
+            evaluation_trajectory_metrics_csv_path,
+        )
+
+        task = DatasetBenchmarkTask(
+            dataset_name="emt",
+            cell_type_task=True,
+            batch_task=False,
+            trajectory_task=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            results_dir = Path(tmp)
+            scib_done = evaluation_scib_metrics_csv_path(results_dir, "pca")
+            scib_done.parent.mkdir(parents=True)
+            scib_done.write_text("done\n", encoding="utf-8")
+            traj_done = evaluation_trajectory_metrics_csv_path(results_dir, "scgpt")
+            traj_done.write_text("done\n", encoding="utf-8")
+
+            scib_models, trajectory_models = missing_reference_outputs(
+                results_dir=results_dir,
+                models=["pca", "scgpt"],
+                task=task,
+            )
+
+        self.assertEqual(scib_models, ["scgpt"])
+        self.assertEqual(trajectory_models, ["pca"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,9 @@
+{
+  "dataset_id": "cellxgene__D11__248cf7bf-508b-4c28-a2fd-cabe2ab956aa__ileum",
+  "n_cells": 5000,
+  "n_genes": 13767,
+  "n_cell_types": 7,
+  "n_batches": 2,
+  "cell_type_column": "cell_type",
+  "batch_column": "batch"
+}

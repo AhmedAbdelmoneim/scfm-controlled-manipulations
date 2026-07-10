@@ -1,0 +1,23 @@
+{
+  "dataset_id": "dynverse__D16__aging-hsc-young_kowalczyk",
+  "source_dir": "/tmp/dashboard_bundle_staging/dynverse__D16__aging-hsc-young_kowalczyk",
+  "exported_at": "2026-07-10T03:17:09.144849+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scgpt"
+  ],
+  "n_rows": 1682,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782848842682408958,
+    "geneformer_trajectory_metrics.csv": 1782785518687307513,
+    "pca_metrics.csv": 1782848813204004877,
+    "pca_trajectory_metrics.csv": 1782759624577212200,
+    "scconcept_metrics.csv": 1782848872897823143,
+    "scconcept_trajectory_metrics.csv": 1782785519242315113,
+    "scgpt_trajectory_metrics.csv": 1782846800674438352
+  }
+}

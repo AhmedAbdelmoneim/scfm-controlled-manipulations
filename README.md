@@ -45,12 +45,25 @@ make evaluate-scib
 | Command | Purpose | Main outputs |
 |---------|---------|--------------|
 | `make manipulate` | Run interventions on `input_h5ad` | `results_dir/manipulations/*.h5ad`, `reference.h5ad`, `hvg.txt` |
+| `make validate-embed-inputs` | Check manipulation h5ads before embedding (counts, zero-count cells, model vocab overlap) | stdout report; exit 1 on errors |
 | `make evaluate` | Structure metrics (stats, shift, kNN+diffusion, clustering) | `results_dir/evaluation/{model}_metrics.csv` |
 | `make evaluate-scib` | scIB bio/batch metrics on reference embedding only | `results_dir/evaluation/{model}_scib_metrics.csv` |
 
 Both use the same `CONFIG` (default `configs/default.yaml`). Evaluation hyperparameters live under
 the top-level `evaluation:` key (see `configs/default.yaml`). Diffusion transitions are cached under
 `results_dir/evaluation_cache/`.
+
+Run `make validate-embed-inputs` after `make manipulate` and before submitting embedding jobs.
+Point `FM_REPO` at your transcriptomic-fms checkout so all model vocabs are loaded:
+
+```bash
+make validate-embed-inputs \
+  MANIPULATIONS_DIR=/path/to/4-manipulations/A \
+  FM_REPO=~/transcriptomic-fms
+```
+
+This flags zero-count cells (which break scFoundation) and insufficient gene overlap with model
+vocabs (e.g. scimilarity requires at least 5000 matched symbols).
 
 Set `evaluation.evaluation_workers` to parallelize across interventions. For large cell counts
 (10k–20k), keep workers modest (e.g. 8 on 32 cores, 16–20 on 80 cores): each spawned worker loads

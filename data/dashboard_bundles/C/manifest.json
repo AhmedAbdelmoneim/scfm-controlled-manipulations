@@ -1,0 +1,14 @@
+{
+  "dataset_id": "C",
+  "source_dir": "/tmp/dashboard_bundle_staging/C",
+  "exported_at": "2026-07-10T03:15:54.986758+00:00",
+  "models": [
+    "pca"
+  ],
+  "n_rows": 527,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "pca_metrics.csv": 1782848228279986877
+  }
+}

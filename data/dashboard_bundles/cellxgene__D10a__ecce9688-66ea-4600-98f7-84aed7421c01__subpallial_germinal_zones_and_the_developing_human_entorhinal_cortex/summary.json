@@ -1,0 +1,9 @@
+{
+  "dataset_id": "cellxgene__D10a__ecce9688-66ea-4600-98f7-84aed7421c01__subpallial_germinal_zones_and_the_developing_human_entorhinal_cortex",
+  "n_cells": 5000,
+  "n_genes": 17400,
+  "n_cell_types": 10,
+  "n_batches": 16,
+  "cell_type_column": "cell_type",
+  "batch_column": "batch"
+}

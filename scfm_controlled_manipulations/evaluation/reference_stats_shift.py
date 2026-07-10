@@ -44,7 +44,7 @@ def precompute_reference_stats_shift(
     """Precompute full-reference norms/variances and subsampled within-ref pairwise spread."""
     t0 = time.perf_counter()
     emb_ref = model_ctx.emb_ref
-    n_cells = dataset_ctx.n_cells
+    n_cells = int(emb_ref.shape[0])
 
     emb_ref_row_norms = np.linalg.norm(emb_ref, axis=1)
     emb_col_means = _col_means_dense(emb_ref)

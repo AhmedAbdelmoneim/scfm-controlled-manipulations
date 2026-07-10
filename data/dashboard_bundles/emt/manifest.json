@@ -1,0 +1,30 @@
+{
+  "dataset_id": "emt",
+  "source_dir": "/tmp/dashboard_bundle_staging/emt",
+  "exported_at": "2026-07-10T03:17:26.012886+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3360,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1783456911804757076,
+    "geneformer_trajectory_metrics.csv": 1782759233092827979,
+    "pca_metrics.csv": 1783456857084003335,
+    "pca_trajectory_metrics.csv": 1782759221590669792,
+    "scconcept_metrics.csv": 1782782366465133132,
+    "scconcept_trajectory_metrics.csv": 1782759263661248398,
+    "scfoundation_metrics.csv": 1782782250558545514,
+    "scfoundation_trajectory_metrics.csv": 1782759252918100640,
+    "scgpt_metrics.csv": 1782781843762973880,
+    "scgpt_trajectory_metrics.csv": 1782759227941757133,
+    "scimilarity_metrics.csv": 1782782297504188546,
+    "scimilarity_trajectory_metrics.csv": 1782759257302160938
+  }
+}

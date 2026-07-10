@@ -1,0 +1,9 @@
+{
+  "dataset_id": "F",
+  "n_cells": 2098,
+  "n_genes": 16030,
+  "n_cell_types": 5,
+  "n_batches": 3,
+  "cell_type_column": "cell_type",
+  "batch_column": "batch"
+}

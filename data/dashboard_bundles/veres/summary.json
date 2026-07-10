@@ -1,0 +1,9 @@
+{
+  "dataset_id": "veres",
+  "n_cells": 5000,
+  "n_genes": 15913,
+  "n_cell_types": 6,
+  "n_batches": 32,
+  "cell_type_column": "cell_type",
+  "batch_column": "batch"
+}

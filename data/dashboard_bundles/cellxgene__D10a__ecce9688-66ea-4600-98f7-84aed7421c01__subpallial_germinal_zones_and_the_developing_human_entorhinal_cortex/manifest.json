@@ -1,0 +1,24 @@
+{
+  "dataset_id": "cellxgene__D10a__ecce9688-66ea-4600-98f7-84aed7421c01__subpallial_germinal_zones_and_the_developing_human_entorhinal_cortex",
+  "source_dir": "/tmp/dashboard_bundle_staging/cellxgene__D10a__ecce9688-66ea-4600-98f7-84aed7421c01__subpallial_germinal_zones_and_the_developing_human_entorhinal_cortex",
+  "exported_at": "2026-07-10T03:16:47.259090+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3348,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1783436788599496176,
+    "pca_metrics.csv": 1782848017134094414,
+    "scconcept_metrics.csv": 1783437743246559582,
+    "scfoundation_metrics.csv": 1783437573070231054,
+    "scgpt_metrics.csv": 1783454577832597792,
+    "scimilarity_metrics.csv": 1783454584810693922
+  }
+}

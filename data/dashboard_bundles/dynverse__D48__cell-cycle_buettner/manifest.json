@@ -1,0 +1,30 @@
+{
+  "dataset_id": "dynverse__D48__cell-cycle_buettner",
+  "source_dir": "/tmp/dashboard_bundle_staging/dynverse__D48__cell-cycle_buettner",
+  "exported_at": "2026-07-10T03:17:19.520366+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3360,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782849264735190965,
+    "geneformer_trajectory_metrics.csv": 1782759653290607104,
+    "pca_metrics.csv": 1782849208754425319,
+    "pca_trajectory_metrics.csv": 1782759652433595313,
+    "scconcept_metrics.csv": 1783518940771560565,
+    "scconcept_trajectory_metrics.csv": 1782759654050617563,
+    "scfoundation_metrics.csv": 1783523523311136791,
+    "scfoundation_trajectory_metrics.csv": 1783539327300236948,
+    "scgpt_metrics.csv": 1783518912382169769,
+    "scgpt_trajectory_metrics.csv": 1782759652923602059,
+    "scimilarity_metrics.csv": 1782849292564571588,
+    "scimilarity_trajectory_metrics.csv": 1782759653668612312
+  }
+}

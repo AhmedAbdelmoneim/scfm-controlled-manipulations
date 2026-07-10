@@ -1,0 +1,24 @@
+{
+  "dataset_id": "cellxgene__D09__763d1d88-b38d-4ab0-b00f-72df816b4b08__extended_large_intestine_adult_pediatric",
+  "source_dir": "/tmp/dashboard_bundle_staging/cellxgene__D09__763d1d88-b38d-4ab0-b00f-72df816b4b08__extended_large_intestine_adult_pediatric",
+  "exported_at": "2026-07-10T03:16:42.030535+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3348,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1782775423529183992,
+    "pca_metrics.csv": 1782775216661357905,
+    "scconcept_metrics.csv": 1783436620281192630,
+    "scfoundation_metrics.csv": 1782776130046811132,
+    "scgpt_metrics.csv": 1782775340536050196,
+    "scimilarity_metrics.csv": 1782776195410699954
+  }
+}

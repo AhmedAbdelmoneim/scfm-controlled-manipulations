@@ -1,0 +1,24 @@
+{
+  "dataset_id": "151676",
+  "source_dir": "/tmp/dashboard_bundle_staging/151676",
+  "exported_at": "2026-07-10T03:15:46.780774+00:00",
+  "models": [
+    "geneformer",
+    "pca",
+    "scconcept",
+    "scfoundation",
+    "scgpt",
+    "scimilarity"
+  ],
+  "n_rows": 3348,
+  "metrics_file": "metrics.parquet",
+  "compression": "snappy",
+  "source_files_mtime_ns": {
+    "geneformer_metrics.csv": 1783520201273911735,
+    "pca_metrics.csv": 1782767429243700414,
+    "scconcept_metrics.csv": 1782768098674882384,
+    "scfoundation_metrics.csv": 1782767969275107598,
+    "scgpt_metrics.csv": 1783520105626595214,
+    "scimilarity_metrics.csv": 1782768019430795508
+  }
+}
