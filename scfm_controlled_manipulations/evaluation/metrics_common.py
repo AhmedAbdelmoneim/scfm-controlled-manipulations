@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 
 @dataclass(frozen=True)
@@ -127,3 +128,63 @@ def make_metric_row(
     if extra:
         row.update(extra)
     return row
+
+
+STRUCTURE_NULL_COLUMNS: tuple[str, ...] = (
+    "dataset_id",
+    "model",
+    "intervention_id",
+    "intervention_name",
+    "metric_name",
+    "space",
+    "distance_metric",
+    "k",
+    "resolution",
+    "null_values",
+    "seed",
+    "n_permutations",
+    "n_cells_null",
+)
+
+
+def make_structure_null_row(
+    *,
+    dataset_id: str,
+    model: str,
+    intervention_id: str,
+    intervention_name: str,
+    metric_name: str,
+    space: str,
+    null_values: np.ndarray,
+    seed: int,
+    n_permutations: int,
+    n_cells_null: int | None = None,
+    distance_metric: str | None = None,
+    k: int | None = None,
+    resolution: float | None = None,
+) -> dict[str, Any]:
+    """One wide null row: join keys + full permutation draws (float32 list)."""
+    values = np.asarray(null_values, dtype=np.float32).ravel()
+    if values.size != int(n_permutations):
+        raise ValueError(
+            f"null_values length {values.size} != n_permutations {n_permutations}"
+        )
+    return {
+        "dataset_id": dataset_id,
+        "model": model,
+        "intervention_id": intervention_id,
+        "intervention_name": intervention_name,
+        "metric_name": metric_name,
+        "space": space,
+        "distance_metric": distance_metric,
+        "k": k,
+        "resolution": resolution,
+        "null_values": values.tolist(),
+        "seed": int(seed),
+        "n_permutations": int(n_permutations),
+        "n_cells_null": None if n_cells_null is None else int(n_cells_null),
+    }
+
+
+def empty_structure_nulls_frame() -> pd.DataFrame:
+    return pd.DataFrame(columns=list(STRUCTURE_NULL_COLUMNS))

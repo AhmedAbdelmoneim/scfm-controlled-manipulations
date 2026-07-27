@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.23.5"
+__generated_with = "0.23.9"
 app = marimo.App(width="medium")
 
 
@@ -9,8 +9,12 @@ def _(mo):
     mo.md(r"""
     # scIB and trajectory validation
 
-      Curated datasets only (`data/test-datasets.csv`), loaded from `6-analysis`.
+      Curated datasets only (`data/test-datasets.csv`).
+      Structure metrics from `6.3-analysis` use **null-corrected** scores
+      `(obs − null μ) / (1 − null μ)` (same as 7.1/7.2).
+      scIB and trajectory remain from `6-analysis` (not present under 6.3).
       No scIB composites; all metrics aggregated by mean. One CSV export for correlation plot data.
+      Also checks whether **n cell types** confounds scIB scores across models.
 
       **Marimo note:** each variable can be defined in only one cell (reactive DAG).
       Shared logic lives in helper functions; downstream cells call them without redefining
@@ -37,8 +41,10 @@ def _():
     REPO_ROOT = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(REPO_ROOT))
     from scfm_controlled_manipulations.dataset_labels import assign_dataset_labels
+    from scfm_controlled_manipulations.io import evaluation_structure_nulls_parquet_path
 
-    ANALYSIS_ROOT = Path("/vault/amoneim/scfm-controlled-manipulations/6-analysis")
+    ANALYSIS_ROOT = Path("/vault/amoneim/scfm-controlled-manipulations/6.2-analysis")
+    REFERENCE_ROOT = Path("/vault/amoneim/scfm-controlled-manipulations/6-analysis")
     CURATED_DATASETS_CSV = REPO_ROOT / "data" / "test-datasets.csv"
     FIGURE_4_DIR = REPO_ROOT / "figures" / "figure_4"
     FIGURE_4_DIR.mkdir(parents=True, exist_ok=True)
@@ -55,9 +61,9 @@ def _():
     MIN_CORR_POINTS = 4
 
     CANONICAL_METRIC_MAP = {
-        "distcorr": "DistCorr",
         "viscore_local_sp": "Local RNX",
         "viscore_global_sp": "Global RNX",
+        "distcorr": "DistCorr",
         "leiden_ari": "Leiden ARI",
     }
     MODELS = ("pca", "scgpt", "geneformer", "scfoundation", "scimilarity", "scconcept")
@@ -69,14 +75,27 @@ def _():
         "scimilarity": "SCimilarity",
         "scconcept": "scConcept",
     }
+    MANIPULATION_ORDER = (
+        "downsample",
+        "gene_dropout",
+        "poisson_resampling",
+        "local_smoothing",
+    )
+    MANIPULATION_DISPLAY_NAMES = {
+        "downsample": "Downsampling",
+        "gene_dropout": "Gene Dropout",
+        "poisson_resampling": "Poisson Resampling",
+        "local_smoothing": "Local Smoothing",
+    }
     REFERENCE_COLUMN_SPECS = (
         ("scib_cell_type_avg", "scIB cell type"),
         ("scib_batch_avg", "scIB batch"),
         ("trajectory_avg", "Trajectory"),
     )
     FIGURE_FONT_SIZE = 8
-    FIGURE_4_TITLE_FONT_SIZE = 8
-    FIGURE_4_WIDTH_MM = 165
+    FIGURE_4_TICK_FONT_SIZE = 5  # Arial 5 pt ticks / annotations at 12 cm
+    FIGURE_4_TITLE_FONT_SIZE = 6  # Arial 6 pt titles / labels at 12 cm
+    FIGURE_4_WIDTH_MM = 120  # 12 cm
     FIGURE_4_PANEL_ASPECT = 2.0 / 2.6
     FIGURE_4_EXPORT_DPI = 300
     _MODEL_MARKER_SHAPES = ("o", "s", "D", "^", "v", "P")
@@ -133,18 +152,22 @@ def _():
         FIGURE_4_DIR,
         FIGURE_4_EXPORT_DPI,
         FIGURE_4_PANEL_ASPECT,
+        FIGURE_4_TICK_FONT_SIZE,
         FIGURE_4_TITLE_FONT_SIZE,
         FIGURE_4_WIDTH_MM,
-        FIGURE_FONT_SIZE,
+        MANIPULATION_DISPLAY_NAMES,
+        MANIPULATION_ORDER,
         MIN_CORR_POINTS,
         MODELS,
         MODEL_DISPLAY_NAMES,
         MODEL_FIGURE_STYLES,
         PROJECT_SPACE,
         REFERENCE_COLUMN_SPECS,
+        REFERENCE_ROOT,
         SCIB_CATEGORIES,
         SCIB_SPACE,
         assign_dataset_labels,
+        evaluation_structure_nulls_parquet_path,
         mo,
         np,
         pd,
@@ -161,9 +184,11 @@ def _(
     FIGURE_4_DIR,
     FIGURE_4_EXPORT_DPI,
     FIGURE_4_PANEL_ASPECT,
+    FIGURE_4_TICK_FONT_SIZE,
     FIGURE_4_TITLE_FONT_SIZE,
     FIGURE_4_WIDTH_MM,
-    FIGURE_FONT_SIZE,
+    MANIPULATION_DISPLAY_NAMES,
+    MANIPULATION_ORDER,
     MIN_CORR_POINTS,
     MODELS,
     MODEL_DISPLAY_NAMES,
@@ -322,6 +347,7 @@ def _(
         return out
 
     def build_project_overall(main_df: pd.DataFrame) -> pd.DataFrame:
+        """Overall project metrics from null-corrected structure scores."""
         if main_df.empty:
             return pd.DataFrame()
         work = main_df.copy()
@@ -334,15 +360,21 @@ def _(
         if work.empty:
             return pd.DataFrame()
         work["canonical"] = work["metric_name"].map(CANONICAL_METRIC_MAP)
-        work["value_mean"] = pd.to_numeric(work["value_mean"], errors="coerce")
-        work = work.dropna(subset=["value_mean"])
+        if "null_corr" not in work.columns:
+            raise ValueError(
+                "main_df is missing null_corr; load structure nulls before build_project_overall"
+            )
+        work["score"] = pd.to_numeric(work["null_corr"], errors="coerce")
+        work = work.dropna(subset=["score"])
+        if work.empty:
+            return pd.DataFrame()
         if "intervention_name" not in work.columns:
             work["intervention_name"] = "all"
         per_manip = (
             work.groupby(
                 ["dataset_key", "dataset_id", "model", "canonical", "intervention_name"],
                 observed=True,
-            )["value_mean"]
+            )["score"]
             .mean()
             .reset_index(name="proj_value")
         )
@@ -352,6 +384,49 @@ def _(
             )["proj_value"]
             .mean()
             .reset_index()
+        )
+
+    def build_project_by_manipulation(main_df: pd.DataFrame) -> pd.DataFrame:
+        """Null-corrected structure scores averaged within each manipulation."""
+        if main_df.empty:
+            return pd.DataFrame()
+        work = main_df.copy()
+        work = work[
+            work["space"].astype(str).eq(PROJECT_SPACE)
+            & work["metric_name"].isin(CANONICAL_METRIC_MAP)
+        ].copy()
+        if "intervention_name" in work.columns:
+            work = work[
+                ~work["intervention_name"].astype(str).isin(EXCLUDED_INTERVENTIONS)
+            ]
+            work = work[
+                work["intervention_name"].astype(str).isin(MANIPULATION_ORDER)
+            ]
+        if work.empty:
+            return pd.DataFrame()
+        work["canonical"] = work["metric_name"].map(CANONICAL_METRIC_MAP)
+        if "null_corr" not in work.columns:
+            raise ValueError(
+                "main_df is missing null_corr; load structure nulls before "
+                "build_project_by_manipulation"
+            )
+        work["score"] = pd.to_numeric(work["null_corr"], errors="coerce")
+        work = work.dropna(subset=["score"])
+        if work.empty:
+            return pd.DataFrame()
+        return (
+            work.groupby(
+                [
+                    "dataset_key",
+                    "dataset_id",
+                    "model",
+                    "canonical",
+                    "intervention_name",
+                ],
+                observed=True,
+            )["score"]
+            .mean()
+            .reset_index(name="proj_value")
         )
 
     def summarize_perf_by_family(metric_df: pd.DataFrame) -> pd.DataFrame:
@@ -696,8 +771,9 @@ def _(
         plt.rcParams.update(
             {
                 "font.family": "sans-serif",
-                "font.sans-serif": ["Roboto", "DejaVu Sans", "Arial", "sans-serif"],
-                "font.size": FIGURE_FONT_SIZE,
+                "font.sans-serif": ["Arial", "DejaVu Sans", "sans-serif"],
+                "font.size": FIGURE_4_TICK_FONT_SIZE,
+                "svg.fonttype": "none",
             }
         )
         n_rows = len(canonical_order)
@@ -765,7 +841,7 @@ def _(
                     pad=0.2,
                     borderpad=0.25,
                     prop={
-                        "size": FIGURE_FONT_SIZE,
+                        "size": FIGURE_4_TICK_FONT_SIZE,
                         "family": "sans-serif",
                     },
                 )
@@ -795,7 +871,7 @@ def _(
                 if not bare and is_bottom_row:
                     plot_axis.set_xlabel(
                         "Reference score",
-                        fontsize=FIGURE_FONT_SIZE,
+                        fontsize=FIGURE_4_TITLE_FONT_SIZE,
                         fontweight="bold",
                         labelpad=3,
                     )
@@ -808,12 +884,12 @@ def _(
                 if not bare and is_left_col:
                     plot_axis.set_ylabel(
                         metric_name,
-                        fontsize=FIGURE_FONT_SIZE,
+                        fontsize=FIGURE_4_TITLE_FONT_SIZE,
                         fontweight="bold",
                     )
-                    plot_axis.tick_params(axis="y", labelsize=FIGURE_FONT_SIZE)
+                    plot_axis.tick_params(axis="y", labelsize=FIGURE_4_TICK_FONT_SIZE)
                 elif is_left_col:
-                    plot_axis.tick_params(axis="y", labelsize=FIGURE_FONT_SIZE)
+                    plot_axis.tick_params(axis="y", labelsize=FIGURE_4_TICK_FONT_SIZE)
                 else:
                     plot_axis.set_ylabel("")
                     plot_axis.tick_params(
@@ -829,12 +905,12 @@ def _(
                     which="major",
                     length=3,
                     pad=3,
-                    labelsize=FIGURE_FONT_SIZE,
+                    labelsize=FIGURE_4_TICK_FONT_SIZE,
                     labelbottom=is_bottom_row,
                     bottom=True,
                 )
                 if is_left_col:
-                    plot_axis.tick_params(axis="y", labelsize=FIGURE_FONT_SIZE)
+                    plot_axis.tick_params(axis="y", labelsize=FIGURE_4_TICK_FONT_SIZE)
                 plot_axis.spines["top"].set_visible(False)
                 plot_axis.spines["right"].set_visible(False)
                 plot_axis.spines["bottom"].set_visible(True)
@@ -873,7 +949,7 @@ def _(
                 bbox_to_anchor=(0.5, -0.01 if bare else 0.085),
                 ncol=len(legend_labels),
                 frameon=False,
-                fontsize=FIGURE_FONT_SIZE,
+                fontsize=FIGURE_4_TICK_FONT_SIZE,
                 handlelength=2.2,
                 columnspacing=1.4,
             )
@@ -940,19 +1016,548 @@ def _(
         _set_svg_width_mm(svg_path, FIGURE_4_WIDTH_MM)
         return png_path, svg_path
 
+    def compute_scib_n_cell_type_correlations(
+        scib_df: pd.DataFrame, n_cell_types_lookup: dict
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Correlate each scIB metric (and bio/batch means) with n_cell_types per model."""
+        if scib_df.empty or not n_cell_types_lookup:
+            return pd.DataFrame(), pd.DataFrame()
+
+        work = scib_df.copy()
+        work["value_mean"] = pd.to_numeric(work["value_mean"], errors="coerce")
+        work["n_cell_types"] = (
+            work["dataset_key"].astype(str).map(n_cell_types_lookup)
+        )
+        work["n_cell_types"] = pd.to_numeric(work["n_cell_types"], errors="coerce")
+        work = work.dropna(subset=["value_mean", "n_cell_types", "model", "metric_name"])
+        if work.empty:
+            return pd.DataFrame(), pd.DataFrame()
+
+        has_label = "dataset_label" in work.columns
+        group_cols = ["dataset_key", "model", "metric_name", "metric_category"]
+        agg_map = {
+            "value_mean": ("value_mean", "mean"),
+            "n_cell_types": ("n_cell_types", "first"),
+        }
+        if has_label:
+            agg_map["dataset_label"] = ("dataset_label", "first")
+        metric_pts = work.groupby(group_cols, observed=True, as_index=False).agg(
+            **{k: v for k, v in agg_map.items()}
+        )
+        if not has_label:
+            metric_pts["dataset_label"] = metric_pts["dataset_key"]
+
+        avg_rows = []
+        for category, avg_name in (
+            ("bio_conservation_metrics", "scIB cell type avg"),
+            ("batch_correction_metrics", "scIB batch avg"),
+        ):
+            sub = work[work["metric_category"].astype(str).eq(category)]
+            if sub.empty:
+                continue
+            avg_agg = {
+                "value_mean": ("value_mean", "mean"),
+                "n_cell_types": ("n_cell_types", "first"),
+            }
+            if has_label:
+                avg_agg["dataset_label"] = ("dataset_label", "first")
+            avg = sub.groupby(
+                ["dataset_key", "model"], observed=True, as_index=False
+            ).agg(**{k: v for k, v in avg_agg.items()})
+            if not has_label:
+                avg["dataset_label"] = avg["dataset_key"]
+            avg["metric_name"] = avg_name
+            avg["metric_category"] = category
+            avg_rows.append(avg)
+
+        points = pd.concat([metric_pts, *avg_rows], ignore_index=True) if avg_rows else metric_pts
+
+        summary_rows = []
+        for (model, metric_name, category), grp in points.groupby(
+            ["model", "metric_name", "metric_category"], observed=True
+        ):
+            corr_stats = corr_with_checks(grp["n_cell_types"], grp["value_mean"])
+            summary_rows.append(
+                {
+                    "model": model,
+                    "metric_name": metric_name,
+                    "metric_category": category,
+                    "n_points": int(len(grp)),
+                    "n_datasets": int(grp["dataset_key"].nunique()),
+                    **corr_stats,
+                }
+            )
+        # Pooled across models (same dataset can appear once per model)
+        for (metric_name, category), grp in points.groupby(
+            ["metric_name", "metric_category"], observed=True
+        ):
+            corr_stats = corr_with_checks(grp["n_cell_types"], grp["value_mean"])
+            summary_rows.append(
+                {
+                    "model": "all_models",
+                    "metric_name": metric_name,
+                    "metric_category": category,
+                    "n_points": int(len(grp)),
+                    "n_datasets": int(grp["dataset_key"].nunique()),
+                    **corr_stats,
+                }
+            )
+        summary = pd.DataFrame(summary_rows)
+        return summary, points
+
+    def plot_scib_n_cell_type_rho_heatmap(summary_df: pd.DataFrame):
+        """Spearman and Pearson heatmaps; * marks p < 0.05."""
+        if summary_df.empty:
+            fig, ax = plt.subplots(figsize=(8, 3))
+            ax.text(0.5, 0.5, "No scIB↔n_cell_types correlations", ha="center", va="center")
+            ax.set_axis_off()
+            return fig
+        plot_df = summary_df[summary_df["model"].astype(str).ne("all_models")].copy()
+        if plot_df.empty:
+            plot_df = summary_df.copy()
+        avg_names = ["scIB cell type avg", "scIB batch avg"]
+        metric_order = [
+            m
+            for m in avg_names
+            if m in set(plot_df["metric_name"].astype(str))
+        ] + sorted(
+            m
+            for m in plot_df["metric_name"].astype(str).unique()
+            if m not in avg_names
+        )
+        model_order = [m for m in MODELS if m in set(plot_df["model"].astype(str))]
+        display_cols = [MODEL_DISPLAY_NAMES.get(c, c) for c in model_order]
+
+        def _r_and_annot(r_col: str, p_col: str):
+            r_mat = (
+                plot_df.pivot_table(
+                    index="metric_name",
+                    columns="model",
+                    values=r_col,
+                    aggfunc="first",
+                )
+                .reindex(index=metric_order, columns=model_order)
+            )
+            p_mat = (
+                plot_df.pivot_table(
+                    index="metric_name",
+                    columns="model",
+                    values=p_col,
+                    aggfunc="first",
+                )
+                .reindex(index=metric_order, columns=model_order)
+            )
+            r_mat.columns = display_cols
+            p_mat.columns = display_cols
+            annot = r_mat.copy().astype(object)
+            for i in range(r_mat.shape[0]):
+                for j in range(r_mat.shape[1]):
+                    r_val = r_mat.iloc[i, j]
+                    p_val = p_mat.iloc[i, j]
+                    if pd.isna(r_val):
+                        annot.iloc[i, j] = ""
+                    else:
+                        star = "*" if pd.notna(p_val) and float(p_val) < 0.05 else ""
+                        annot.iloc[i, j] = f"{float(r_val):.2f}{star}"
+            return r_mat, annot
+
+        spearman_r, spearman_annot = _r_and_annot("r_spearman", "p_spearman")
+        pearson_r, pearson_annot = _r_and_annot("r_pearson", "p_pearson")
+
+        fig_w = max(12.0, 1.05 * len(display_cols) * 2 + 4.0)
+        fig_h = max(3.8, 0.38 * len(metric_order) + 1.4)
+        fig, axes = plt.subplots(1, 2, figsize=(fig_w, fig_h), sharey=True)
+        for ax, r_mat, annot, title, cbar_label in (
+            (
+                axes[0],
+                spearman_r,
+                spearman_annot,
+                "Spearman ρ vs n cell types (* p<0.05)",
+                "Spearman ρ",
+            ),
+            (
+                axes[1],
+                pearson_r,
+                pearson_annot,
+                "Pearson r vs n cell types (* p<0.05)",
+                "Pearson r",
+            ),
+        ):
+            sns.heatmap(
+                r_mat,
+                ax=ax,
+                cmap="RdBu_r",
+                center=0,
+                vmin=-1,
+                vmax=1,
+                annot=annot,
+                fmt="",
+                annot_kws={"size": 6.5},
+                linewidths=0.4,
+                linecolor="white",
+                cbar_kws={"label": cbar_label, "shrink": 0.8},
+            )
+            ax.set_xlabel("model")
+            ax.set_title(title, fontsize=8)
+        axes[0].set_ylabel("scIB metric")
+        axes[1].set_ylabel("")
+        fig.suptitle("scIB vs n cell types", fontsize=9, y=1.01)
+        fig.tight_layout()
+        return fig
+
+    def plot_scib_avg_vs_n_cell_types(points_df: pd.DataFrame):
+        """Scatter grids for bio/batch averages vs n_cell_types, one panel per model."""
+        avg_names = ("scIB cell type avg", "scIB batch avg")
+        if points_df.empty:
+            fig, ax = plt.subplots(figsize=(8, 3))
+            ax.text(0.5, 0.5, "No points", ha="center", va="center")
+            ax.set_axis_off()
+            return fig
+        plot_df = points_df[points_df["metric_name"].isin(avg_names)].copy()
+        if plot_df.empty:
+            fig, ax = plt.subplots(figsize=(8, 3))
+            ax.text(0.5, 0.5, "No scIB average points", ha="center", va="center")
+            ax.set_axis_off()
+            return fig
+        models = [m for m in MODELS if m in set(plot_df["model"].astype(str))]
+        fig, axes = plt.subplots(
+            len(avg_names),
+            len(models),
+            figsize=(2.55 * max(len(models), 1), 2.7 * len(avg_names)),
+            sharex=True,
+            sharey="row",
+            squeeze=False,
+        )
+        for row_i, avg_name in enumerate(avg_names):
+            for col_i, model in enumerate(models):
+                ax = axes[row_i, col_i]
+                sub = plot_df[
+                    plot_df["metric_name"].eq(avg_name) & plot_df["model"].eq(model)
+                ].dropna(subset=["n_cell_types", "value_mean"])
+                style = MODEL_FIGURE_STYLES.get(model, {})
+                ax.scatter(
+                    sub["n_cell_types"],
+                    sub["value_mean"],
+                    s=18,
+                    alpha=0.75,
+                    c=style.get("color", "#4E79A7"),
+                    marker=style.get("marker", "o"),
+                    edgecolors="white",
+                    linewidths=0.3,
+                )
+                corr_stats = corr_with_checks(sub["n_cell_types"], sub["value_mean"])
+                annot = _format_corr_annotation(corr_stats)
+                ax.text(
+                    0.04,
+                    0.96,
+                    f"{annot}\nn={len(sub)}",
+                    transform=ax.transAxes,
+                    ha="left",
+                    va="top",
+                    fontsize=5.5,
+                    bbox={
+                        "facecolor": "white",
+                        "alpha": 0.8,
+                        "edgecolor": "none",
+                    },
+                )
+                ax.set_ylim(-0.05, 1.05)
+                ax.spines[["top", "right"]].set_visible(False)
+                if row_i == 0:
+                    ax.set_title(MODEL_DISPLAY_NAMES.get(model, model), fontsize=8)
+                if row_i == len(avg_names) - 1:
+                    ax.set_xlabel("n cell types", fontsize=7)
+                if col_i == 0:
+                    ax.set_ylabel(avg_name, fontsize=7)
+                ax.tick_params(labelsize=6)
+        fig.suptitle(
+            "scIB averages vs n cell types (all models)", fontsize=9, y=1.01
+        )
+        fig.tight_layout()
+        return fig
+
+    def build_bio_vs_batch_points(
+        plot_df: pd.DataFrame, bio_batch_datasets: frozenset
+    ) -> pd.DataFrame:
+        """One row per model×dataset with both scIB bio and batch averages."""
+        if plot_df.empty or not bio_batch_datasets:
+            return pd.DataFrame()
+        keep_cols = [
+            c
+            for c in (
+                "dataset_label",
+                "dataset_key",
+                "model",
+                "scib_cell_type_avg",
+                "scib_batch_avg",
+            )
+            if c in plot_df.columns
+        ]
+        out = plot_df[keep_cols].copy()
+        out = out[out["dataset_key"].astype(str).isin(bio_batch_datasets)]
+        out = out.dropna(subset=["scib_cell_type_avg", "scib_batch_avg", "model"])
+        if out.empty:
+            return out
+        return out.drop_duplicates(
+            ["dataset_key", "model"], keep="first"
+        ).sort_values(["dataset_key", "model"], kind="stable")
+
+    def plot_bio_vs_batch_scatter(points_df: pd.DataFrame):
+        """Scatter bio conservation vs batch correction; one point per model×dataset."""
+        if points_df.empty:
+            fig, ax = plt.subplots(figsize=(5.5, 4.2), facecolor="white")
+            ax.text(
+                0.5,
+                0.5,
+                "No datasets with both cell-type and batch scIB scores",
+                ha="center",
+                va="center",
+            )
+            ax.set_axis_off()
+            return fig
+
+        fig, ax = plt.subplots(figsize=(5.8, 4.6), facecolor="white")
+        legend_handles = []
+        for model_name in MODELS:
+            model_frame = points_df[points_df["model"].astype(str).eq(model_name)]
+            if model_frame.empty:
+                continue
+            style = MODEL_FIGURE_STYLES[model_name]
+            artist = ax.scatter(
+                model_frame["scib_cell_type_avg"],
+                model_frame["scib_batch_avg"],
+                c=style["color"],
+                marker=style["marker"],
+                s=36,
+                linewidths=0.5,
+                edgecolors="white",
+                label=MODEL_DISPLAY_NAMES[model_name],
+                zorder=3,
+            )
+            legend_handles.append(artist)
+
+        corr_stats = corr_with_checks(
+            points_df["scib_cell_type_avg"], points_df["scib_batch_avg"]
+        )
+        n_points = len(points_df)
+        n_datasets = points_df["dataset_key"].astype(str).nunique()
+        ax.text(
+            0.04,
+            0.96,
+            f"{_format_corr_annotation(corr_stats)}\n",
+            transform=ax.transAxes,
+            ha="left",
+            va="top",
+            fontsize=7,
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+        )
+        ax.set_xlabel("scIB bio conservation", fontsize=8)
+        ax.set_ylabel("scIB batch correction", fontsize=8)
+        ax.set_title(
+            f"Bio conservation vs batch correction\n n= {n_datasets} datasets x 6 methods",
+            fontsize=9,
+        )
+        ax.set_xlim(-0.05, 1.05)
+        ax.set_ylim(-0.05, 1.05)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.tick_params(labelsize=7)
+        ax.yaxis.grid(
+            True, linestyle="-", linewidth=0.6, color="#D9D9D9", alpha=1.0
+        )
+        ax.xaxis.grid(False)
+        ax.set_axisbelow(True)
+        if legend_handles:
+            ax.legend(
+                handles=legend_handles,
+                frameon=False,
+                fontsize=7,
+                title="Model",
+                title_fontsize=7,
+                loc="lower right",
+            )
+        fig.tight_layout()
+        return fig
+
+    def build_manip_vs_reference_frame(
+        project_by_manip_df: pd.DataFrame,
+        correlation_plot_df: pd.DataFrame,
+    ) -> pd.DataFrame:
+        """Join per-manipulation structure scores to reference averages."""
+        if project_by_manip_df.empty or correlation_plot_df.empty:
+            return pd.DataFrame()
+        ref_cols = [
+            c
+            for c in (
+                "dataset_key",
+                "model",
+                "scib_cell_type_avg",
+                "scib_batch_avg",
+                "trajectory_avg",
+            )
+            if c in correlation_plot_df.columns
+        ]
+        refs = correlation_plot_df[ref_cols].drop_duplicates(
+            ["dataset_key", "model"], keep="first"
+        )
+        out = project_by_manip_df.merge(refs, on=["dataset_key", "model"], how="inner")
+        if "dataset_label" not in out.columns and "dataset_label" in correlation_plot_df.columns:
+            label_lookup = (
+                correlation_plot_df[["dataset_key", "dataset_label"]]
+                .drop_duplicates("dataset_key")
+                .set_index("dataset_key")["dataset_label"]
+            )
+            out["dataset_label"] = out["dataset_key"].map(label_lookup)
+        return out
+
+    def plot_metric_manip_vs_reference(
+        frame: pd.DataFrame,
+        *,
+        x_col: str,
+        x_label: str,
+        title: str,
+        canonical_order: list[str],
+    ):
+        """Metric × manipulation scatter grid vs a reference score (colored by model)."""
+        if frame.empty or x_col not in frame.columns:
+            fig, ax = plt.subplots(figsize=(8, 3), facecolor="white")
+            ax.text(0.5, 0.5, f"No data for {x_label}", ha="center", va="center")
+            ax.set_axis_off()
+            return fig
+
+        work = frame.dropna(subset=[x_col, "proj_value", "canonical", "intervention_name"])
+        metrics = [m for m in canonical_order if m in set(work["canonical"].astype(str))]
+        manips = [
+            m
+            for m in MANIPULATION_ORDER
+            if m in set(work["intervention_name"].astype(str))
+        ]
+        if not metrics or not manips:
+            fig, ax = plt.subplots(figsize=(8, 3), facecolor="white")
+            ax.text(0.5, 0.5, f"No panels for {x_label}", ha="center", va="center")
+            ax.set_axis_off()
+            return fig
+
+        fig, axes = plt.subplots(
+            len(metrics),
+            len(manips),
+            figsize=(2.55 * len(manips), 2.25 * max(len(metrics), 1)),
+            sharex=True,
+            sharey="row",
+            squeeze=False,
+            facecolor="white",
+        )
+        legend_handles: dict[str, object] = {}
+        for row_i, canonical in enumerate(metrics):
+            for col_i, manip in enumerate(manips):
+                ax = axes[row_i, col_i]
+                panel = work[
+                    work["canonical"].astype(str).eq(canonical)
+                    & work["intervention_name"].astype(str).eq(manip)
+                ].copy()
+                if panel.empty:
+                    ax.text(0.5, 0.5, "No data", ha="center", va="center", fontsize=7)
+                    ax.set_axis_off()
+                    continue
+                panel = (
+                    panel.groupby(
+                        ["dataset_key", "model", x_col],
+                        observed=True,
+                        as_index=False,
+                    )["proj_value"]
+                    .mean()
+                )
+                for model_name in MODELS:
+                    sub = panel[panel["model"].astype(str).eq(model_name)]
+                    if sub.empty:
+                        continue
+                    style = MODEL_FIGURE_STYLES[model_name]
+                    artist = ax.scatter(
+                        sub[x_col],
+                        sub["proj_value"],
+                        c=style["color"],
+                        marker=style["marker"],
+                        s=22,
+                        alpha=0.7,
+                        linewidths=0.35,
+                        edgecolors="white",
+                        zorder=3,
+                        label=MODEL_DISPLAY_NAMES[model_name],
+                    )
+                    legend_handles.setdefault(model_name, artist)
+                corr_stats = corr_with_checks(panel[x_col], panel["proj_value"])
+                annot = _format_corr_annotation(corr_stats)
+                if annot != "r=n/a\nρ=n/a":
+                    ax.text(
+                        0.96,
+                        0.04,
+                        annot,
+                        transform=ax.transAxes,
+                        ha="right",
+                        va="bottom",
+                        fontsize=5.5,
+                        bbox={
+                            "facecolor": "white",
+                            "alpha": 0.75,
+                            "edgecolor": "none",
+                        },
+                    )
+                ax.set_ylim(-0.05, 1.05)
+                ax.set_xlim(-0.05, 1.05)
+                ax.yaxis.grid(
+                    True, linestyle="-", linewidth=0.6, color="#D9D9D9", alpha=1.0
+                )
+                ax.xaxis.grid(False)
+                ax.set_axisbelow(True)
+                ax.spines[["top", "right"]].set_visible(False)
+                ax.tick_params(labelsize=6)
+                if row_i == 0:
+                    ax.set_title(
+                        MANIPULATION_DISPLAY_NAMES.get(manip, manip), fontsize=7.5
+                    )
+                if row_i == len(metrics) - 1:
+                    ax.set_xlabel(x_label, fontsize=6.5)
+                if col_i == 0:
+                    ax.set_ylabel(canonical, fontsize=7)
+
+        if legend_handles:
+            fig.legend(
+                [legend_handles[m] for m in MODELS if m in legend_handles],
+                [
+                    MODEL_DISPLAY_NAMES[m]
+                    for m in MODELS
+                    if m in legend_handles
+                ],
+                loc="upper center",
+                ncol=min(6, len(legend_handles)),
+                frameon=False,
+                fontsize=6,
+                bbox_to_anchor=(0.5, 1.06),
+            )
+        fig.suptitle(title, fontsize=9, y=1.08 if legend_handles else 1.02)
+        fig.tight_layout()
+        return fig
+
     return (
         attach_family,
+        build_bio_vs_batch_points,
         build_correlation_plot_table,
+        build_manip_vs_reference_frame,
+        build_project_by_manipulation,
         build_project_overall,
         canonical_metric_order,
+        compute_scib_n_cell_type_correlations,
         compute_target_correlations,
         export_main_correlation_figure,
         filter_correlation_tables,
         metric_heatmap_table,
+        plot_bio_vs_batch_scatter,
         plot_correlation_scatter_grid,
         plot_main_correlation_figure,
         plot_metric_heatmap,
+        plot_metric_manip_vs_reference,
         plot_model_performance,
+        plot_scib_avg_vs_n_cell_types,
+        plot_scib_n_cell_type_rho_heatmap,
         save_correlation_plot_table,
         summarize_perf_by_family,
     )
@@ -962,6 +1567,9 @@ def _(
 def _(CURATED_DATASETS_CSV, assign_dataset_labels, pd):
     curated_meta_df = assign_dataset_labels(pd.read_csv(CURATED_DATASETS_CSV))
     curated_meta_df["dataset_key"] = curated_meta_df["dataset"].astype(str)
+    curated_meta_df["n_cell_types"] = pd.to_numeric(
+        curated_meta_df["n_cell_types"], errors="coerce"
+    )
     curated_dataset_set = frozenset(curated_meta_df["dataset_key"])
     dataset_family_lookup = (
         curated_meta_df.set_index("dataset_key")["Meta origin"].astype(str).to_dict()
@@ -969,17 +1577,38 @@ def _(CURATED_DATASETS_CSV, assign_dataset_labels, pd):
     dataset_label_lookup = (
         curated_meta_df.set_index("dataset_key")["dataset_label"].astype(str).to_dict()
     )
-    return curated_dataset_set, dataset_family_lookup, dataset_label_lookup
+    n_cell_types_lookup = (
+        curated_meta_df.set_index("dataset_key")["n_cell_types"].to_dict()
+    )
+    bio_batch_dataset_set = frozenset(
+        curated_meta_df.loc[
+            curated_meta_df["Cell type task"].astype(bool)
+            & curated_meta_df["Batch task"].astype(bool),
+            "dataset_key",
+        ].astype(str)
+    )
+    return (
+        bio_batch_dataset_set,
+        curated_dataset_set,
+        dataset_family_lookup,
+        dataset_label_lookup,
+        n_cell_types_lookup,
+    )
 
 
 @app.cell
 def _(
     ANALYSIS_ROOT,
+    CANONICAL_METRIC_MAP,
     EXCLUDED_SCIB_METRICS,
     EXCLUDED_TRAJECTORY_METRICS,
+    MODELS,
+    REFERENCE_ROOT,
     SCIB_CATEGORIES,
     SCIB_SPACE,
     curated_dataset_set,
+    evaluation_structure_nulls_parquet_path,
+    np,
     pd,
 ):
     def _read_metrics_csv(path, dataset_key: str):
@@ -992,42 +1621,122 @@ def _(
         csv_df["source_file"] = path.name
         return csv_df
 
+    def _null_mean(values):
+        arr = np.asarray(values, dtype=float).ravel()
+        arr = arr[np.isfinite(arr)]
+        return float(arr.mean()) if arr.size else np.nan
+
     load_rows = []
     main_parts = []
     scib_parts = []
+    traj_parts = []
+    null_parts = []
 
-    if ANALYSIS_ROOT.is_dir():
-        for ds_dir in sorted(ANALYSIS_ROOT.iterdir()):
-            if not ds_dir.is_dir() or ds_dir.name.startswith("."):
-                continue
-            dataset_key = ds_dir.name
-            if dataset_key not in curated_dataset_set:
-                continue
-            eval_dir = ds_dir / "evaluation"
-            if not eval_dir.is_dir():
-                continue
+    for dataset_key in sorted(curated_dataset_set):
+        structure_eval = ANALYSIS_ROOT / dataset_key / "evaluation"
+        reference_eval = REFERENCE_ROOT / dataset_key / "evaluation"
+        n_main = 0
+        n_null = 0
+        n_scib = 0
+        n_traj = 0
 
-            main_paths = sorted(
-                p for p in eval_dir.glob("*_metrics.csv") if "_scib_metrics" not in p.stem
-            )
-            scib_paths = sorted(eval_dir.glob("*_scib_metrics.csv"))
+        if structure_eval.is_dir():
+            for model in MODELS:
+                main_path = structure_eval / f"{model}_metrics.csv"
+                if main_path.is_file() and main_path.stat().st_size > 0:
+                    main_parts.append(_read_metrics_csv(main_path, dataset_key))
+                    n_main += 1
+                nulls_path = evaluation_structure_nulls_parquet_path(
+                    ANALYSIS_ROOT / dataset_key, model
+                )
+                if nulls_path.is_file() and nulls_path.stat().st_size > 0:
+                    nframe = pd.read_parquet(
+                        nulls_path,
+                        columns=[
+                            "intervention_id",
+                            "intervention_name",
+                            "metric_name",
+                            "null_values",
+                        ],
+                    )
+                    nframe["dataset_key"] = dataset_key
+                    nframe["model"] = model
+                    null_parts.append(nframe)
+                    n_null += 1
 
-            for main_path in main_paths:
-                main_parts.append(_read_metrics_csv(main_path, dataset_key))
+        if reference_eval.is_dir():
+            scib_paths = sorted(reference_eval.glob("*_scib_metrics.csv"))
+            traj_paths = sorted(reference_eval.glob("*_trajectory_metrics.csv"))
             for scib_path in scib_paths:
                 scib_parts.append(_read_metrics_csv(scib_path, dataset_key))
+            for traj_path in traj_paths:
+                traj_parts.append(_read_metrics_csv(traj_path, dataset_key))
+            n_scib = len(scib_paths)
+            n_traj = len(traj_paths)
 
+        if n_main or n_scib or n_traj or n_null:
             load_rows.append(
                 {
                     "dataset_key": dataset_key,
-                    "main_csvs": len(main_paths),
-                    "scib_csvs": len(scib_paths),
+                    "main_csvs": n_main,
+                    "null_parquets": n_null,
+                    "scib_csvs": n_scib,
+                    "trajectory_csvs": n_traj,
                 }
             )
 
     load_summary_df = pd.DataFrame(load_rows)
     main_raw_df = pd.concat(main_parts, ignore_index=True) if main_parts else pd.DataFrame()
     scib_raw_df = pd.concat(scib_parts, ignore_index=True) if scib_parts else pd.DataFrame()
+    trajectory_raw_df = (
+        pd.concat(traj_parts, ignore_index=True) if traj_parts else pd.DataFrame()
+    )
+
+    if not main_raw_df.empty and null_parts:
+        nulls_raw = pd.concat(null_parts, ignore_index=True)
+        nulls_raw = nulls_raw[
+            nulls_raw["metric_name"].astype(str).isin(CANONICAL_METRIC_MAP)
+            & ~nulls_raw["intervention_name"].astype(str).eq("reference")
+        ].copy()
+        nulls_raw["null_mean"] = nulls_raw["null_values"].map(_null_mean)
+        nulls_agg = (
+            nulls_raw.groupby(
+                [
+                    "dataset_key",
+                    "model",
+                    "metric_name",
+                    "intervention_id",
+                    "intervention_name",
+                ],
+                observed=True,
+                as_index=False,
+            ).agg(null_mean=("null_mean", "mean"))
+        )
+        main_raw_df = main_raw_df.merge(
+            nulls_agg,
+            on=[
+                "dataset_key",
+                "model",
+                "metric_name",
+                "intervention_id",
+                "intervention_name",
+            ],
+            how="left",
+        )
+        obs = pd.to_numeric(main_raw_df["value_mean"], errors="coerce")
+        mu = pd.to_numeric(main_raw_df["null_mean"], errors="coerce")
+        structure_mask = (
+            main_raw_df["metric_name"].astype(str).isin(CANONICAL_METRIC_MAP)
+            & main_raw_df["space"].astype(str).eq("embedding")
+        )
+        main_raw_df["null_corr"] = np.where(
+            structure_mask & np.isfinite(obs) & np.isfinite(mu) & (mu < 1.0),
+            (obs - mu) / (1.0 - mu),
+            np.nan,
+        )
+    elif not main_raw_df.empty:
+        main_raw_df["null_corr"] = np.nan
+        main_raw_df["null_mean"] = np.nan
 
     if not scib_raw_df.empty:
         scib_raw_df["value_mean"] = pd.to_numeric(scib_raw_df["value_mean"], errors="coerce")
@@ -1037,25 +1746,13 @@ def _(
             & ~scib_raw_df["metric_name"].astype(str).isin(EXCLUDED_SCIB_METRICS)
         ].dropna(subset=["value_mean"])
 
-    trajectory_regex = "trajectory|lineage|pseudotime|kendall|f1_branches"
-    trajectory_raw_df = pd.DataFrame()
-    if not main_raw_df.empty:
-        traj_mask = (
-            main_raw_df.get("metric_category", pd.Series(index=main_raw_df.index, dtype=object))
-            .astype(str)
-            .str.contains("trajectory", case=False, na=False)
-            | main_raw_df["metric_name"].astype(str).str.contains(
-                trajectory_regex, case=False, na=False
-            )
+    if not trajectory_raw_df.empty:
+        trajectory_raw_df["value_mean"] = pd.to_numeric(
+            trajectory_raw_df["value_mean"], errors="coerce"
         )
-        trajectory_raw_df = main_raw_df[traj_mask].copy()
-        if not trajectory_raw_df.empty:
-            trajectory_raw_df["value_mean"] = pd.to_numeric(
-                trajectory_raw_df["value_mean"], errors="coerce"
-            )
-            trajectory_raw_df = trajectory_raw_df[
-                ~trajectory_raw_df["metric_name"].astype(str).isin(EXCLUDED_TRAJECTORY_METRICS)
-            ].dropna(subset=["value_mean"])
+        trajectory_raw_df = trajectory_raw_df[
+            ~trajectory_raw_df["metric_name"].astype(str).isin(EXCLUDED_TRAJECTORY_METRICS)
+        ].dropna(subset=["value_mean"])
     return load_summary_df, main_raw_df, scib_raw_df, trajectory_raw_df
 
 
@@ -1094,18 +1791,32 @@ def _(
         load_summary_display_df["dataset_label"] = load_summary_display_df[
             "dataset_key"
         ].map(dataset_label_lookup)
-        load_summary_display_df = load_summary_display_df[
-            ["dataset_label", "dataset_key", "main_csvs", "scib_csvs"]
+        cols = [
+            "dataset_label",
+            "dataset_key",
+            "main_csvs",
+            "null_parquets",
+            "scib_csvs",
+            "trajectory_csvs",
         ]
+        load_summary_display_df = load_summary_display_df[
+            [c for c in cols if c in load_summary_display_df.columns]
+        ]
+    n_null_corr = (
+        int(main_raw_df["null_corr"].notna().sum())
+        if not main_raw_df.empty and "null_corr" in main_raw_df.columns
+        else 0
+    )
     mo.vstack(
         [
             mo.md(
                 f"""
             ## Loaded outputs
             - datasets discovered: **{len(load_summary_df)}**
-            - main metric rows: **{len(main_raw_df):,}**
-            - scIB rows: **{len(scib_raw_df):,}**
-            - trajectory rows: **{len(trajectory_raw_df):,}**
+            - structure metric rows (`6.3-analysis`): **{len(main_raw_df):,}**
+            - null-corrected structure rows: **{n_null_corr:,}**
+            - scIB rows (`6-analysis`): **{len(scib_raw_df):,}**
+            - trajectory rows (`6-analysis`): **{len(trajectory_raw_df):,}**
             """
             ),
             load_summary_display_df,
@@ -1200,6 +1911,76 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
+    ## 2b) scIB vs n cell types (possible confounder)
+
+    scIB bio metrics reward recovering annotated cell-type structure, so atlases with
+    more types can look "easier" or systematically different. Below: Spearman ρ of each
+    scIB metric (and bio/batch averages) vs **n cell types**, for every model, plus
+    scatters for the averages.
+    """)
+    return
+
+
+@app.cell
+def _(
+    MODEL_DISPLAY_NAMES,
+    compute_scib_n_cell_type_correlations,
+    mo,
+    n_cell_types_lookup,
+    plot_scib_avg_vs_n_cell_types,
+    plot_scib_n_cell_type_rho_heatmap,
+    scib_family_df,
+):
+    scib_nt_summary_df, scib_nt_points_df = compute_scib_n_cell_type_correlations(
+        scib_family_df, n_cell_types_lookup
+    )
+    scib_nt_rho_fig = plot_scib_n_cell_type_rho_heatmap(scib_nt_summary_df)
+    scib_nt_scatter_fig = plot_scib_avg_vs_n_cell_types(scib_nt_points_df)
+
+    # Compact readout: averages only, including pooled all_models
+    avg_summary = scib_nt_summary_df[
+        scib_nt_summary_df["metric_name"]
+        .astype(str)
+        .isin(["scIB cell type avg", "scIB batch avg"])
+    ].copy()
+    if not avg_summary.empty:
+        avg_summary["model_display"] = avg_summary["model"].map(
+            lambda m: MODEL_DISPLAY_NAMES.get(m, m)
+        )
+        avg_display = (
+            avg_summary[
+                [
+                    "model_display",
+                    "metric_name",
+                    "n_datasets",
+                    "r_spearman",
+                    "p_spearman",
+                    "r_pearson",
+                    "p_pearson",
+                ]
+            ]
+            .sort_values(["metric_name", "model_display"])
+            .round(3)
+        )
+    else:
+        avg_display = avg_summary
+
+    mo.vstack(
+        [
+            mo.md("### Spearman / Pearson ρ heatmaps (* = p<0.05)"),
+            scib_nt_rho_fig,
+            mo.md("### Bio / batch averages vs n cell types"),
+            scib_nt_scatter_fig,
+            mo.md("### Average correlations (including pooled `all_models`)"),
+            avg_display,
+        ]
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
     ## 3) trajectory metrics then correlation plots
     """)
     return
@@ -1269,7 +2050,7 @@ def _(mo):
     mo.md("""
     ## 5) Main figure
 
-    4×3 scatter grid at 16.5 cm width (8 pt Roboto, Tableau Colorblind 10 model colors).
+    4×3 scatter grid at 12 cm width (Arial 5–6 pt, Tableau Colorblind 10 model colors).
     Full and bare versions export to `figures/figure_4/`.
     """)
     return
@@ -1309,6 +2090,197 @@ def _(
             main_correlation_bare_fig,
         ]
     )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ## 6) Bio conservation vs batch correction
+
+    Datasets flagged for both **Cell type task** and **Batch task** in
+    `data/test-datasets.csv`. Each point is one model×dataset pair using the
+    mean of scIB bio-conservation metrics vs the mean of batch-correction
+    metrics (same averages as the main figure).
+    """)
+    return
+
+
+@app.cell
+def _(
+    bio_batch_dataset_set,
+    build_bio_vs_batch_points,
+    correlation_plot_df,
+    mo,
+    plot_bio_vs_batch_scatter,
+):
+    bio_batch_points_df = build_bio_vs_batch_points(
+        correlation_plot_df, bio_batch_dataset_set
+    )
+    bio_vs_batch_fig = plot_bio_vs_batch_scatter(bio_batch_points_df)
+    _n_ds = (
+        int(bio_batch_points_df["dataset_key"].nunique())
+        if not bio_batch_points_df.empty
+        else 0
+    )
+    _n_pts = len(bio_batch_points_df)
+    _caption = (
+        f"**Figure.** Relationship between scIB bio conservation and batch "
+        f"correction across embedding models. Each point is one model×dataset "
+        f"pair ({_n_pts} points; {_n_ds} curated datasets that provide both "
+        "cell-type and batch labels). The *x*-axis is the mean of scIB "
+        "bio-conservation metrics and the *y*-axis is the mean of scIB "
+        "batch-correction metrics on the reference embedding (same averages "
+        "as in the main correlation figure). Points are coloured and shaped "
+        "by model (PCA, scGPT, Geneformer, scFoundation, SCimilarity, "
+        "scConcept). Pearson *r* and Spearman ρ (inset) summarise the "
+        "association across all model×dataset points."
+    )
+    mo.vstack(
+        [
+            bio_vs_batch_fig,
+            mo.md(_caption),
+            bio_batch_points_df,
+        ]
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ## 7) Distortion metrics vs bio / batch / trajectory
+
+    Metric × manipulation grids (null-corrected distortion scores on *y*).
+    Within each manipulation, scores are **averaged over strengths**.
+    Each point is one model×dataset; colour/marker encode the model.
+    Three figures use scIB bio conservation, scIB batch correction, and
+    trajectory averages as the *x*-axis.
+    """)
+    return
+
+
+@app.cell
+def _(
+    FIGURE_4_DIR,
+    FIGURE_4_EXPORT_DPI,
+    attach_family,
+    build_manip_vs_reference_frame,
+    build_project_by_manipulation,
+    canonical_metric_order,
+    correlation_plot_df,
+    dataset_family_lookup,
+    dataset_label_lookup,
+    main_raw_df,
+    mo,
+    plot_metric_manip_vs_reference,
+):
+    project_by_manip_df = attach_family(
+        build_project_by_manipulation(main_raw_df),
+        dataset_family_lookup,
+        dataset_label_lookup,
+    )
+    manip_vs_ref_df = build_manip_vs_reference_frame(
+        project_by_manip_df, correlation_plot_df
+    )
+    _REF_FIGS = (
+        (
+            "scib_cell_type_avg",
+            "scIB bio conservation",
+            "Distortion metrics vs. scIB bio conservation",
+            "distortion_vs_scib_bio",
+            (
+                "**Figure.** Distortion metrics versus scIB bio conservation. "
+                "Each panel shows one distortion metric (rows: Local RNX, Global "
+                "RNX, DistCorr, Leiden ARI) under one controlled manipulation "
+                "(columns: downsampling, gene dropout, Poisson resampling, local "
+                "smoothing). The *y*-axis is the null-corrected distortion score, "
+                "averaged over manipulation strengths; the *x*-axis is the mean "
+                "of scIB bio-conservation metrics on the reference embedding. "
+                "Each point is one model×dataset pair (datasets with cell-type "
+                "labels); colour and marker encode the embedding model (PCA, "
+                "scGPT, Geneformer, scFoundation, SCimilarity, scConcept). "
+                "Insets report Pearson *r* and Spearman ρ with *p*-values across "
+                "all model×dataset points in the panel."
+            ),
+        ),
+        (
+            "scib_batch_avg",
+            "scIB batch correction",
+            "Distortion metrics vs. scIB batch correction",
+            "distortion_vs_scib_batch",
+            (
+                "**Figure.** Distortion metrics versus scIB batch correction. "
+                "Same metric × manipulation layout as above. The *y*-axis is the "
+                "null-corrected distortion score averaged over strengths within "
+                "each manipulation; the *x*-axis is the mean of scIB "
+                "batch-correction metrics on the reference embedding. Points are "
+                "model×dataset pairs on datasets with batch labels; colour and "
+                "marker encode the embedding model. Insets report Pearson *r* "
+                "and Spearman ρ with *p*-values for each panel."
+            ),
+        ),
+        (
+            "trajectory_avg",
+            "Trajectory",
+            "Distortion metrics vs. trajectory score",
+            "distortion_vs_trajectory",
+            (
+                "**Figure.** Distortion metrics versus trajectory score. Same "
+                "metric × manipulation layout as above. The *y*-axis is the "
+                "null-corrected distortion score averaged over strengths within "
+                "each manipulation; the *x*-axis is the mean trajectory metric "
+                "on the reference embedding. Points are model×dataset pairs on "
+                "trajectory-labelled datasets; colour and marker encode the "
+                "embedding model. Insets report Pearson *r* and Spearman ρ with "
+                "*p*-values for each panel."
+            ),
+        ),
+    )
+    FIGURE_4_DIR.mkdir(parents=True, exist_ok=True)
+    _blocks = []
+    _saved_paths = []
+    for _x_col, _x_lab, _title, _stem, _caption in _REF_FIGS:
+        _fig = plot_metric_manip_vs_reference(
+            manip_vs_ref_df,
+            x_col=_x_col,
+            x_label=_x_lab,
+            title=_title,
+            canonical_order=canonical_metric_order,
+        )
+        _png_path = (FIGURE_4_DIR / _stem).with_suffix(".png")
+        _fig.savefig(
+            _png_path,
+            format="png",
+            dpi=FIGURE_4_EXPORT_DPI,
+            bbox_inches="tight",
+            pad_inches=0.05,
+            facecolor=_fig.get_facecolor(),
+        )
+        _saved_paths.append(_png_path)
+        _n = (
+            int(
+                manip_vs_ref_df.dropna(subset=[_x_col, "proj_value"])[
+                    ["dataset_key", "model"]
+                ]
+                .drop_duplicates()
+                .shape[0]
+            )
+            if not manip_vs_ref_df.empty and _x_col in manip_vs_ref_df.columns
+            else 0
+        )
+        _blocks.extend(
+            [
+                mo.md(f"### {_title}"),
+                mo.md(
+                    f"{_n} model×dataset pairs with both scores. "
+                    f"Saved `{_png_path}`."
+                ),
+                _fig,
+                mo.md(_caption),
+            ]
+        )
+    mo.vstack(_blocks)
     return
 
 

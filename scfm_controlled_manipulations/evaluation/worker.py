@@ -55,7 +55,8 @@ class SharedEvalContext:
     leiden_resolutions: list[float]
     cache_path: Path
     stats_shift_pairwise_max_pairs: int | None
-    distance_correlation_subsample_n: int
+    distance_correlation_subsample_n: int | None
+    structure_n_permutations: int
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,8 @@ class SharedEvalPayload:
     cache_path: str
     stats_shift_pairwise_cell_subsample_n: int
     stats_shift_pairwise_max_pairs: int | None
-    distance_correlation_subsample_n: int
+    distance_correlation_subsample_n: int | None
+    structure_n_permutations: int = 0
     min_cell_coverage: float = 1.0
     max_missing_cells: int = 0
     bootstrap_path: str | None = None
@@ -99,7 +101,7 @@ def worker_bootstrap_fingerprint(
     k_values: list[int],
     distance_metrics: list[str],
     leiden_resolutions: list[float],
-    distance_correlation_subsample_n: int,
+    distance_correlation_subsample_n: int | None,
 ) -> str:
     payload = {
         "dataset_id": dataset_id,
@@ -175,7 +177,8 @@ def build_shared_context(
     cache_path: Path,
     stats_shift_pairwise_cell_subsample_n: int,
     stats_shift_pairwise_max_pairs: int | None,
-    distance_correlation_subsample_n: int,
+    distance_correlation_subsample_n: int | None,
+    structure_n_permutations: int = 0,
     min_cell_coverage: float = 1.0,
     max_missing_cells: int = 0,
 ) -> SharedEvalContext:
@@ -219,6 +222,7 @@ def build_shared_context(
         cache_path=cache_path,
         stats_shift_pairwise_max_pairs=stats_shift_pairwise_max_pairs,
         distance_correlation_subsample_n=distance_correlation_subsample_n,
+        structure_n_permutations=structure_n_permutations,
     )
 
 
@@ -253,13 +257,14 @@ def worker_initializer_spawn(payload: SharedEvalPayload) -> None:
         stats_shift_pairwise_cell_subsample_n=payload.stats_shift_pairwise_cell_subsample_n,
         stats_shift_pairwise_max_pairs=payload.stats_shift_pairwise_max_pairs,
         distance_correlation_subsample_n=payload.distance_correlation_subsample_n,
+        structure_n_permutations=payload.structure_n_permutations,
         min_cell_coverage=payload.min_cell_coverage,
         max_missing_cells=payload.max_missing_cells,
     )
     install_shared_context(shared)
 
 
-def run_intervention_task(task: InterventionTask) -> list[pd.DataFrame]:
+def run_intervention_task(task: InterventionTask) -> tuple[list[pd.DataFrame], list[pd.DataFrame]]:
     if _SHARED is None:
         raise RuntimeError("Evaluation worker context was not initialized")
     ctx = _SHARED
@@ -281,4 +286,5 @@ def run_intervention_task(task: InterventionTask) -> list[pd.DataFrame]:
         cache_path=ctx.cache_path,
         stats_shift_pairwise_max_pairs=ctx.stats_shift_pairwise_max_pairs,
         distance_correlation_subsample_n=ctx.distance_correlation_subsample_n,
+        structure_n_permutations=ctx.structure_n_permutations,
     )

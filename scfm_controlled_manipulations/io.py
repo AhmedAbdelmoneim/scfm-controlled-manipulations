@@ -70,9 +70,24 @@ def evaluation_trajectory_metrics_csv_path(results_dir: str | Path, model: str) 
     return evaluation_dir(results_dir) / f"{model}_trajectory_metrics.csv"
 
 
+def evaluation_structure_nulls_parquet_path(results_dir: str | Path, model: str) -> Path:
+    """Per-model structure/clustering permutation-null draws (wide Parquet)."""
+    return evaluation_dir(results_dir) / f"{model}_structure_nulls.parquet"
+
+
 def evaluation_cache_dir(results_dir: str | Path) -> Path:
     """On-disk cache for expensive reference-side evaluation artifacts."""
     return Path(results_dir) / "evaluation_cache"
+
+
+def umap_dir(results_dir: str | Path) -> Path:
+    """Directory for UMAP coordinate outputs: ``{results_dir}/umap``."""
+    return Path(results_dir) / "umap"
+
+
+def umap_coords_parquet_path(results_dir: str | Path, model: str) -> Path:
+    """Per-model long-form UMAP coordinates Parquet under ``umap_dir``."""
+    return umap_dir(results_dir) / f"{model}_umap.parquet"
 
 
 def list_manipulation_ids(

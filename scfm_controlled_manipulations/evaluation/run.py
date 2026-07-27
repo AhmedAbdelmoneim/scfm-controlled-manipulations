@@ -33,6 +33,7 @@ from scfm_controlled_manipulations.io import (
     evaluation_cache_dir,
     evaluation_dir,
     evaluation_metrics_csv_path,
+    evaluation_structure_nulls_parquet_path,
     intervention_id,
     manipulation_path,
     manipulations_dir,
@@ -64,8 +65,16 @@ DEFAULT_EVALUATION: dict[str, Any] = {
     "trajectory_n_neighbors": 15,
     "trajectory_n_dcs": 10,
     "trajectory_n_permutations": 10,
+    "structure_n_permutations": 100,
     "reference_min_cell_coverage": 0.99,
     "max_missing_reference_cells": 10,
+    "umap_n_neighbors": 15,
+    "umap_min_dist": 0.3,
+    "umap_metric": "euclidean",
+    "umap_n_components": 2,
+    "umap_pca_preprocess_dims": 50,
+    "umap_procrustes_align": True,
+    "umap_workers": 6,
 }
 
 
@@ -128,6 +137,10 @@ def validate_evaluation_config(ev: dict[str, Any]) -> dict[str, Any]:
     if trajectory_n_permutations < 0:
         raise ValueError("evaluation.trajectory_n_permutations must be >= 0")
     validated["trajectory_n_permutations"] = trajectory_n_permutations
+    structure_n_permutations = int(validated.get("structure_n_permutations", 1000))
+    if structure_n_permutations < 0:
+        raise ValueError("evaluation.structure_n_permutations must be >= 0")
+    validated["structure_n_permutations"] = structure_n_permutations
     min_cell_coverage = float(validated.get("reference_min_cell_coverage", 1.0))
     if not 0.0 < min_cell_coverage <= 1.0:
         raise ValueError("evaluation.reference_min_cell_coverage must be in (0, 1]")
@@ -136,16 +149,32 @@ def validate_evaluation_config(ev: dict[str, Any]) -> dict[str, Any]:
     if max_missing_cells < 0:
         raise ValueError("evaluation.max_missing_reference_cells must be >= 0")
     validated["max_missing_reference_cells"] = max_missing_cells
+    # null => all cells for structure metrics + global_distance_correlation.
+    # Do not inherit stats_shift_pairwise_cell_subsample_n (that is a separate budget).
     dist_corr_sub = validated.get("distance_correlation_subsample_n")
     if dist_corr_sub is None:
-        validated["distance_correlation_subsample_n"] = validated[
-            "stats_shift_pairwise_cell_subsample_n"
-        ]
+        validated["distance_correlation_subsample_n"] = None
     else:
         dist_corr_sub = int(dist_corr_sub)
         if dist_corr_sub <= 0:
             raise ValueError("evaluation.distance_correlation_subsample_n must be > 0 or null")
         validated["distance_correlation_subsample_n"] = dist_corr_sub
+
+    validated["umap_n_neighbors"] = max(1, int(validated.get("umap_n_neighbors", 15)))
+    umap_min_dist = float(validated.get("umap_min_dist", 0.3))
+    if umap_min_dist < 0.0:
+        raise ValueError("evaluation.umap_min_dist must be >= 0")
+    validated["umap_min_dist"] = umap_min_dist
+    umap_metric = str(validated.get("umap_metric", "euclidean")).strip()
+    if not umap_metric:
+        raise ValueError("evaluation.umap_metric must be a non-empty string")
+    validated["umap_metric"] = umap_metric
+    validated["umap_n_components"] = max(1, int(validated.get("umap_n_components", 2)))
+    validated["umap_pca_preprocess_dims"] = max(
+        1, int(validated.get("umap_pca_preprocess_dims", 50))
+    )
+    validated["umap_procrustes_align"] = bool(validated.get("umap_procrustes_align", True))
+    validated["umap_workers"] = max(1, int(validated.get("umap_workers", 6)))
 
     return validated
 
@@ -259,7 +288,11 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
     stats_shift_pairwise_max_pairs = (
         int(pairwise_max_raw) if pairwise_max_raw is not None else None
     )
-    distance_correlation_subsample_n = int(ev["distance_correlation_subsample_n"])
+    _dist_corr_raw = ev.get("distance_correlation_subsample_n")
+    distance_correlation_subsample_n = (
+        None if _dist_corr_raw is None else int(_dist_corr_raw)
+    )
+    structure_n_permutations = int(ev["structure_n_permutations"])
     min_cell_coverage = float(ev["reference_min_cell_coverage"])
     max_missing_cells = int(ev["max_missing_reference_cells"])
 
@@ -350,6 +383,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                 for idx, (name, iid, _spec) in enumerate(planned, start=1)
             ]
             frames: list[pd.DataFrame] = []
+            null_frames: list[pd.DataFrame] = []
 
             if n_planned == 0:
                 logger.warning("No interventions to evaluate for model %s; skipping", model)
@@ -382,6 +416,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                 stats_shift_pairwise_cell_subsample_n=stats_shift_pairwise_cell_subsample_n,
                 stats_shift_pairwise_max_pairs=stats_shift_pairwise_max_pairs,
                 distance_correlation_subsample_n=distance_correlation_subsample_n,
+                structure_n_permutations=structure_n_permutations,
                 min_cell_coverage=min_cell_coverage,
                 max_missing_cells=max_missing_cells,
             )
@@ -413,7 +448,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                 install_shared_context(shared)
                 for task in tasks:
                     try:
-                        job_frames = run_intervention_task(task)
+                        job_frames, job_nulls = run_intervention_task(task)
                     except Exception:
                         logger.exception(
                             "Intervention %s failed for model %s on dataset %s; skipping",
@@ -424,6 +459,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                         continue
                     if job_frames:
                         frames.extend(job_frames)
+                        null_frames.extend(job_nulls)
                         completed_jobs += 1
                         _log_job_progress(
                             completed_jobs=completed_jobs,
@@ -453,6 +489,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                     stats_shift_pairwise_cell_subsample_n=stats_shift_pairwise_cell_subsample_n,
                     stats_shift_pairwise_max_pairs=stats_shift_pairwise_max_pairs,
                     distance_correlation_subsample_n=distance_correlation_subsample_n,
+                    structure_n_permutations=structure_n_permutations,
                     min_cell_coverage=min_cell_coverage,
                     max_missing_cells=max_missing_cells,
                     bootstrap_path=str(bootstrap_path) if bootstrap_path is not None else None,
@@ -470,7 +507,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                     for future in as_completed(futures):
                         task = futures[future]
                         try:
-                            job_frames = future.result()
+                            job_frames, job_nulls = future.result()
                         except Exception:
                             logger.exception(
                                 "Intervention %s failed for model %s on dataset %s; skipping",
@@ -481,6 +518,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                             continue
                         if job_frames:
                             frames.extend(job_frames)
+                            null_frames.extend(job_nulls)
                             completed_jobs += 1
                             _log_job_progress(
                                 completed_jobs=completed_jobs,
@@ -499,17 +537,28 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
 
             t0 = time.perf_counter()
             out_df = pd.concat(frames, ignore_index=True)
+            if "null_values" in out_df.columns:
+                raise RuntimeError(
+                    "metrics CSV must not contain null_values; null frames leaked into concat"
+                )
             out_path = evaluation_metrics_csv_path(results_dir, model)
             out_df.to_csv(out_path, index=False)
+            null_msg = ""
+            if null_frames:
+                null_df = pd.concat(null_frames, ignore_index=True)
+                null_path = evaluation_structure_nulls_parquet_path(results_dir, model)
+                null_df.to_parquet(null_path, index=False)
+                null_msg = f"; nulls={len(null_df)} rows -> {null_path}"
             logger.info(
                 "Model %s finished: wrote %d rows to %s (concat/write %.1fs; model total %.1f min; "
-                "Leiden ref cache=%d)",
+                "Leiden ref cache=%d)%s",
                 model,
                 len(out_df),
                 out_path,
                 time.perf_counter() - t0,
                 (time.perf_counter() - model_started) / 60.0,
                 len(shared.model_ctx.leiden_cache),
+                null_msg,
             )
         except Exception:
             failed_models.append(model)

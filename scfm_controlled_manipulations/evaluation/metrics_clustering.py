@@ -16,7 +16,9 @@ from scfm_controlled_manipulations.evaluation.disk_cache import load_or_build_pi
 from scfm_controlled_manipulations.evaluation.leiden_cache import LeidenCache
 from scfm_controlled_manipulations.evaluation.metrics_common import (
     DistributionSummary,
+    empty_structure_nulls_frame,
     make_metric_row,
+    make_structure_null_row,
     scalar_summary,
 )
 
@@ -37,7 +39,7 @@ def run_leiden_labels(
     return LeidenCache().labels(mat, k=k, metric=metric, resolution=resolution, seed=seed)
 
 
-def clustering_stability(
+def _leiden_pair_labels(
     ref_mat: np.ndarray,
     man_mat: np.ndarray,
     *,
@@ -50,7 +52,7 @@ def clustering_stability(
     model: str | None = None,
     intervention_id: str | None = None,
     leiden_cache: LeidenCache | None = None,
-) -> dict[str, float]:
+) -> tuple[np.ndarray, np.ndarray]:
     ref_clusters = run_leiden_labels(
         ref_mat,
         k=k,
@@ -91,11 +93,56 @@ def clustering_stability(
             seed=seed,
             leiden_cache=None,
         )
+    return np.asarray(ref_clusters), np.asarray(man_clusters)
+
+
+def clustering_stability(
+    ref_mat: np.ndarray,
+    man_mat: np.ndarray,
+    *,
+    k: int,
+    metric: str,
+    resolution: float,
+    seed: int,
+    cache_dir: Path | None = None,
+    dataset_id: str | None = None,
+    model: str | None = None,
+    intervention_id: str | None = None,
+    leiden_cache: LeidenCache | None = None,
+) -> dict[str, float]:
+    ref_clusters, man_clusters = _leiden_pair_labels(
+        ref_mat,
+        man_mat,
+        k=k,
+        metric=metric,
+        resolution=resolution,
+        seed=seed,
+        cache_dir=cache_dir,
+        dataset_id=dataset_id,
+        model=model,
+        intervention_id=intervention_id,
+        leiden_cache=leiden_cache,
+    )
     return {
         "ari": float(adjusted_rand_score(ref_clusters, man_clusters)),
         "n_ref_clusters": float(len(np.unique(ref_clusters))),
         "n_manip_clusters": float(len(np.unique(man_clusters))),
     }
+
+
+def _leiden_ari_null_values(
+    ref_labels: np.ndarray,
+    man_labels: np.ndarray,
+    *,
+    n_permutations: int,
+    seed: int,
+) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    out = np.empty(n_permutations, dtype=np.float32)
+    for i in range(n_permutations):
+        pi = rng.permutation(man_labels.shape[0])
+        out[i] = float(adjusted_rand_score(ref_labels, man_labels[pi]))
+    return out
 
 
 def _row(
@@ -148,17 +195,21 @@ def compute_clustering_metrics(
     leiden_resolutions: list[float],
     cache_dir: Path | None = None,
     leiden_cache: LeidenCache | None = None,
-) -> pd.DataFrame:
+    structure_n_permutations: int = 0,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     rows: list[dict[str, Any]] = []
+    null_rows: list[dict[str, Any]] = []
     n_cells = bundle.emb_ref.shape[0]
     ref, man = bundle.emb_ref, bundle.emb_man
+    n_perms = int(structure_n_permutations)
 
     n_jobs = len(distance_metrics) * len(k_values) * len(leiden_resolutions)
     logger.info(
-        "clustering_metrics: intervention=%s n_cells=%d (%d Leiden pairs)",
+        "clustering_metrics: intervention=%s n_cells=%d (%d Leiden pairs; n_permutations=%d)",
         intervention_id,
         n_cells,
         n_jobs,
+        n_perms,
     )
 
     job_i = 0
@@ -167,7 +218,7 @@ def compute_clustering_metrics(
             for resolution in leiden_resolutions:
                 job_i += 1
                 t0 = time.perf_counter()
-                stats = clustering_stability(
+                ref_labels, man_labels = _leiden_pair_labels(
                     ref,
                     man,
                     k=k,
@@ -180,12 +231,15 @@ def compute_clustering_metrics(
                     intervention_id=intervention_id,
                     leiden_cache=leiden_cache,
                 )
+                ari = float(adjusted_rand_score(ref_labels, man_labels))
+                n_ref_clusters = float(len(np.unique(ref_labels)))
+                n_manip_clusters = float(len(np.unique(man_labels)))
                 logger.info(
                     "clustering_metrics: Leiden %d/%d done in %.1fs (ARI=%.4f)",
                     job_i,
                     n_jobs,
                     time.perf_counter() - t0,
-                    stats["ari"],
+                    ari,
                 )
                 rows.append(
                     _row(
@@ -197,12 +251,38 @@ def compute_clustering_metrics(
                         k=k,
                         resolution=resolution,
                         metric_name="leiden_ari",
-                        summary=scalar_summary(stats["ari"]),
+                        summary=scalar_summary(ari),
                         n_cells=n_cells,
                         seed=seed,
-                        n_ref_clusters=stats["n_ref_clusters"],
-                        n_manip_clusters=stats["n_manip_clusters"],
+                        n_ref_clusters=n_ref_clusters,
+                        n_manip_clusters=n_manip_clusters,
                     )
                 )
+                if n_perms > 0:
+                    null_rows.append(
+                        make_structure_null_row(
+                            dataset_id=dataset_id,
+                            model=model,
+                            intervention_id=intervention_id,
+                            intervention_name=intervention_name,
+                            metric_name="leiden_ari",
+                            space="embedding",
+                            null_values=_leiden_ari_null_values(
+                                ref_labels,
+                                man_labels,
+                                n_permutations=n_perms,
+                                seed=seed,
+                            ),
+                            seed=seed,
+                            n_permutations=n_perms,
+                            n_cells_null=int(n_cells),
+                            distance_metric=metric,
+                            k=int(k),
+                            resolution=float(resolution),
+                        )
+                    )
 
-    return pd.DataFrame(rows)
+    metrics_df = pd.DataFrame(rows)
+    if n_perms <= 0:
+        return metrics_df, empty_structure_nulls_frame()
+    return metrics_df, pd.DataFrame(null_rows)
