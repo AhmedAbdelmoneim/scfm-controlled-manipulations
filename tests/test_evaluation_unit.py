@@ -445,14 +445,18 @@ class StructureMetricsTest(unittest.TestCase):
                 "emb_man": ref.copy(),
             },
         )()
-        df = compute_structure_metrics(
+        df, nulls = compute_structure_metrics(
             bundle=bundle,
             dataset_id="test",
             model="pca",
             intervention_id="iid",
             intervention_name="reference",
             seed=0,
+            structure_n_permutations=0,
         )
+        self.assertTrue(nulls.empty)
+        self.assertNotIn("null_values", df.columns)
+
         emb_sl = df[(df["space"] == "embedding") & (df["metric_name"] == "viscore_local_sp")]
         self.assertEqual(len(emb_sl), 1)
         self.assertAlmostEqual(float(emb_sl.iloc[0]["value_mean"]), 1.0, places=5)
@@ -472,6 +476,150 @@ class StructureMetricsTest(unittest.TestCase):
             & (df["side"] == "ref")
         ]
         self.assertTrue(np.isfinite(float(twonn.iloc[0]["value_mean"])))
+
+    def test_null_subsample_uses_all_cells(self) -> None:
+        import json
+
+        from scfm_controlled_manipulations.evaluation.metrics_structure import (
+            compute_structure_metrics,
+        )
+
+        rng = np.random.default_rng(0)
+        n_cells = 60
+        ref = rng.standard_normal((n_cells, 8))
+        man = ref + rng.normal(0.0, 0.1, size=ref.shape)
+        bundle = type("Bundle", (), {"emb_ref": ref, "emb_man": man})()
+        df, nulls = compute_structure_metrics(
+            bundle=bundle,
+            dataset_id="test",
+            model="pca",
+            intervention_id="iid",
+            intervention_name="noise",
+            seed=0,
+            distance_correlation_subsample_n=None,
+            structure_n_permutations=3,
+        )
+        curve = df[df["metric_name"] == "rnx_curve"].iloc[0]
+        payload = json.loads(str(curve["rnx_curve_json"]))
+        self.assertEqual(len(payload["rnx"]), n_cells - 2)
+        self.assertEqual(int(curve["n_cells"]), n_cells)
+        self.assertTrue((nulls["n_cells_null"] == n_cells).all())
+
+    def test_structure_nulls_wide_schema_and_length(self) -> None:
+        from scfm_controlled_manipulations.evaluation.metrics_structure import (
+            compute_structure_metrics,
+        )
+
+        rng = np.random.default_rng(1)
+        ref = rng.standard_normal((40, 8))
+        man = ref + rng.normal(0.0, 0.05, size=ref.shape)
+        bundle = type("Bundle", (), {"emb_ref": ref, "emb_man": man})()
+        n_perms = 5
+        df, nulls = compute_structure_metrics(
+            bundle=bundle,
+            dataset_id="test",
+            model="pca",
+            intervention_id="iid",
+            intervention_name="noise",
+            seed=1,
+            distance_correlation_subsample_n=30,
+            structure_n_permutations=n_perms,
+        )
+        self.assertNotIn("null_values", df.columns)
+        self.assertEqual(set(nulls["metric_name"]), {"distcorr", "viscore_local_sp", "viscore_global_sp"})
+        self.assertEqual(len(nulls), 3)
+        for _, row in nulls.iterrows():
+            values = np.asarray(row["null_values"], dtype=np.float64)
+            self.assertEqual(len(values), n_perms)
+            self.assertEqual(int(row["n_permutations"]), n_perms)
+            self.assertEqual(int(row["n_cells_null"]), 30)
+            self.assertTrue(np.all(np.isfinite(values)))
+
+        # Identity geometry: observed near perfect, null draws typically lower
+        id_bundle = type("Bundle", (), {"emb_ref": ref.copy(), "emb_man": ref.copy()})()
+        id_df, id_nulls = compute_structure_metrics(
+            bundle=id_bundle,
+            dataset_id="test",
+            model="pca",
+            intervention_id="iid",
+            intervention_name="identity",
+            seed=2,
+            distance_correlation_subsample_n=30,
+            structure_n_permutations=n_perms,
+        )
+        obs_dc = float(
+            id_df.loc[id_df["metric_name"] == "distcorr", "value_mean"].iloc[0]
+        )
+        null_dc = np.asarray(
+            id_nulls.loc[id_nulls["metric_name"] == "distcorr", "null_values"].iloc[0],
+            dtype=np.float64,
+        )
+        self.assertGreater(obs_dc, 0.99)
+        self.assertLess(float(np.mean(null_dc)), obs_dc)
+
+
+class ClusteringMetricsNullTest(unittest.TestCase):
+    def test_leiden_nulls_match_perm_count_and_keys(self) -> None:
+        from scfm_controlled_manipulations.evaluation.metrics_clustering import (
+            compute_clustering_metrics,
+        )
+
+        rng = np.random.default_rng(0)
+        # Two clear clusters in ref; man matches ref
+        cluster = np.concatenate([np.zeros((25, 2)), np.ones((25, 2)) * 5.0], axis=0)
+        noise = rng.normal(0.0, 0.05, size=cluster.shape)
+        ref = cluster + noise
+        man = cluster + rng.normal(0.0, 0.05, size=cluster.shape)
+        bundle = type("Bundle", (), {"emb_ref": ref, "emb_man": man})()
+        n_perms = 4
+        df, nulls = compute_clustering_metrics(
+            bundle=bundle,
+            dataset_id="test",
+            model="pca",
+            intervention_id="iid",
+            intervention_name="clusters",
+            seed=0,
+            distance_metrics=["euclidean"],
+            k_values=[10],
+            leiden_resolutions=[0.5],
+            structure_n_permutations=n_perms,
+        )
+        self.assertEqual(len(df), 1)
+        self.assertEqual(len(nulls), 1)
+        self.assertNotIn("null_values", df.columns)
+        row = nulls.iloc[0]
+        values = np.asarray(row["null_values"], dtype=np.float64)
+        self.assertEqual(len(values), n_perms)
+        self.assertEqual(row["metric_name"], "leiden_ari")
+        self.assertEqual(row["distance_metric"], "euclidean")
+        self.assertEqual(int(row["k"]), 10)
+        self.assertAlmostEqual(float(row["resolution"]), 0.5)
+        obs = float(df.iloc[0]["value_mean"])
+        self.assertGreater(obs, float(np.mean(values)))
+
+    def test_n_permutations_zero_skips_nulls(self) -> None:
+        from scfm_controlled_manipulations.evaluation.metrics_clustering import (
+            compute_clustering_metrics,
+        )
+
+        rng = np.random.default_rng(0)
+        mat = rng.standard_normal((30, 4))
+        bundle = type("Bundle", (), {"emb_ref": mat, "emb_man": mat.copy()})()
+        df, nulls = compute_clustering_metrics(
+            bundle=bundle,
+            dataset_id="test",
+            model="pca",
+            intervention_id="iid",
+            intervention_name="identity",
+            seed=0,
+            distance_metrics=["euclidean"],
+            k_values=[5],
+            leiden_resolutions=[1.0],
+            structure_n_permutations=0,
+        )
+        self.assertEqual(len(df), 1)
+        self.assertTrue(nulls.empty)
+        self.assertNotIn("null_values", df.columns)
 
 
 class EmbeddingAlignmentTest(unittest.TestCase):
@@ -774,6 +922,20 @@ class StatsShiftMetricsTest(unittest.TestCase):
         self.assertEqual(dist_rows.iloc[0]["space"], "embedding")
         self.assertTrue(np.isfinite(dist_rows.iloc[0]["value_mean"]))
 
+        df_all = compute_embedding_shift(
+            bundle=bundle,
+            dataset_id="toy",
+            model="m",
+            intervention_id="i1",
+            intervention_name="n",
+            seed=0,
+            distance_correlation_subsample_n=None,
+            distance_metrics=["euclidean"],
+        )
+        all_rows = df_all[df_all["metric_name"] == "global_distance_correlation"]
+        self.assertEqual(len(all_rows), 1)
+        self.assertTrue(np.isfinite(all_rows.iloc[0]["value_mean"]))
+
 
 class RunEvaluateScibTest(unittest.TestCase):
     def test_run_evaluate_scib_writes_separate_csv(self) -> None:
@@ -1069,6 +1231,30 @@ class ReferenceBenchmarksScriptTest(unittest.TestCase):
 
         self.assertEqual(scib_models, ["scgpt"])
         self.assertEqual(trajectory_models, ["pca"])
+
+
+class EvaluationConfigValidationTest(unittest.TestCase):
+    def test_null_distance_correlation_subsample_stays_none(self) -> None:
+        from scfm_controlled_manipulations.evaluation.run import merge_evaluation_config
+
+        validated = merge_evaluation_config(
+            {
+                "evaluation": {
+                    "distance_correlation_subsample_n": None,
+                    "stats_shift_pairwise_cell_subsample_n": 500,
+                }
+            }
+        )
+        self.assertIsNone(validated["distance_correlation_subsample_n"])
+        self.assertEqual(validated["stats_shift_pairwise_cell_subsample_n"], 500)
+
+    def test_explicit_distance_correlation_subsample_preserved(self) -> None:
+        from scfm_controlled_manipulations.evaluation.run import merge_evaluation_config
+
+        validated = merge_evaluation_config(
+            {"evaluation": {"distance_correlation_subsample_n": 200}}
+        )
+        self.assertEqual(validated["distance_correlation_subsample_n"], 200)
 
 
 if __name__ == "__main__":

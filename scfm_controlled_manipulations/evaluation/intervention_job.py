@@ -42,7 +42,8 @@ def evaluate_intervention(
     cache_path: Path,
     stats_shift_pairwise_max_pairs: int | None = None,
     distance_correlation_subsample_n: int | None = None,
-) -> list[pd.DataFrame]:
+    structure_n_permutations: int = 0,
+) -> tuple[list[pd.DataFrame], list[pd.DataFrame]]:
     job_started = time.perf_counter()
     logger.info(
         "  [%d/%d] %s (%s) — loading manipulation matrices",
@@ -63,7 +64,7 @@ def evaluate_intervention(
         )
     except FileNotFoundError as err:
         logger.warning("  [%d/%d] %s skipped: %s", int_index, n_planned, iid, err)
-        return []
+        return [], []
     except ValueError as err:
         logger.error("Alignment failed for %s: %s", iid, err)
         raise
@@ -77,11 +78,12 @@ def evaluate_intervention(
         n_cells,
     )
 
-    frames: list[pd.DataFrame] = []
+    metric_frames: list[pd.DataFrame] = []
+    null_frames: list[pd.DataFrame] = []
     ref_stats_cache = model_ctx.ref_stats_cache if bundle.uses_full_reference else None
 
     t0 = time.perf_counter()
-    frames.append(
+    metric_frames.append(
         compute_embedding_stats(
             bundle=bundle,
             dataset_id=dataset_id,
@@ -101,7 +103,7 @@ def evaluate_intervention(
     )
 
     t0 = time.perf_counter()
-    frames.append(
+    metric_frames.append(
         compute_embedding_shift(
             bundle=bundle,
             dataset_id=dataset_id,
@@ -124,16 +126,19 @@ def evaluate_intervention(
     )
 
     t0 = time.perf_counter()
-    frames.append(
-        compute_structure_metrics(
-            bundle=bundle,
-            dataset_id=dataset_id,
-            model=model,
-            intervention_id=iid,
-            intervention_name=name,
-            seed=seed,
-        )
+    structure_metrics, structure_nulls = compute_structure_metrics(
+        bundle=bundle,
+        dataset_id=dataset_id,
+        model=model,
+        intervention_id=iid,
+        intervention_name=name,
+        seed=seed,
+        distance_correlation_subsample_n=distance_correlation_subsample_n,
+        structure_n_permutations=structure_n_permutations,
     )
+    metric_frames.append(structure_metrics)
+    if not structure_nulls.empty:
+        null_frames.append(structure_nulls)
     logger.info(
         "  [%d/%d] %s — structure_metrics done (%.1fs)",
         int_index,
@@ -143,21 +148,23 @@ def evaluate_intervention(
     )
 
     t0 = time.perf_counter()
-    frames.append(
-        compute_clustering_metrics(
-            bundle=bundle,
-            dataset_id=dataset_id,
-            model=model,
-            intervention_id=iid,
-            intervention_name=name,
-            seed=seed,
-            distance_metrics=distance_metrics,
-            k_values=k_values,
-            leiden_resolutions=leiden_resolutions,
-            cache_dir=cache_path,
-            leiden_cache=model_ctx.leiden_cache,
-        )
+    clustering_metrics, clustering_nulls = compute_clustering_metrics(
+        bundle=bundle,
+        dataset_id=dataset_id,
+        model=model,
+        intervention_id=iid,
+        intervention_name=name,
+        seed=seed,
+        distance_metrics=distance_metrics,
+        k_values=k_values,
+        leiden_resolutions=leiden_resolutions,
+        cache_dir=cache_path,
+        leiden_cache=model_ctx.leiden_cache,
+        structure_n_permutations=structure_n_permutations,
     )
+    metric_frames.append(clustering_metrics)
+    if not clustering_nulls.empty:
+        null_frames.append(clustering_nulls)
     logger.info(
         "  [%d/%d] %s — clustering_metrics done (%.1fs); intervention total %.1fs",
         int_index,
@@ -167,4 +174,4 @@ def evaluate_intervention(
         time.perf_counter() - job_started,
     )
 
-    return frames
+    return metric_frames, null_frames

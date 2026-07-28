@@ -14,6 +14,11 @@ from metrics_dashboard.config import (
     SET3_SHIFT_YLABEL,
     model_palette,
 )
+from metrics_dashboard.labels import (
+    RNX_HTML,
+    manipulation_label,
+    param_axis_label,
+)
 from metrics_dashboard.plot_helpers import prepend_reference_points
 from metrics_dashboard.style import streamlit_is_dark
 from metrics_dashboard.sweep_axis import sweep_x_positions
@@ -26,6 +31,16 @@ def _plotly_template() -> str:
 
 def _model_label(m: str) -> str:
     return MODEL_LABELS.get(m, m)
+
+
+def _legend_top() -> dict:
+    return dict(
+        orientation="h",
+        yanchor="bottom",
+        y=1.08,
+        x=0.5,
+        xanchor="center",
+    )
 
 
 def _add_sweep_traces(
@@ -136,16 +151,17 @@ def _rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
-def _x_axis_title(cell_df: pd.DataFrame, x_col: str) -> str:
+def _x_axis_title(cell_df: pd.DataFrame, intervention: str, x_col: str) -> str:
     if x_col == "diffusion_t":
         return "Diffusion time t"
     if x_col == "k":
         return "k"
     if x_col == "resolution":
         return "Leiden resolution"
+    param_key = None
     if "param_key" in cell_df.columns and cell_df["param_key"].notna().any():
-        return str(cell_df["param_key"].dropna().iloc[0])
-    return x_col
+        param_key = str(cell_df["param_key"].dropna().iloc[0])
+    return param_axis_label(intervention_name=intervention, param_key=param_key)
 
 
 def plot_set1_main_metrics_plotly(
@@ -170,7 +186,7 @@ def plot_set1_main_metrics_plotly(
         rows=nrows,
         cols=ncols,
         subplot_titles=[
-            intervention if row_idx == 0 else ""
+            manipulation_label(intervention) if row_idx == 0 else ""
             for row_idx in range(nrows)
             for intervention in manipulations
         ],
@@ -209,22 +225,30 @@ def plot_set1_main_metrics_plotly(
                 row=ri,
                 col=ci,
             )
+            x_kwargs: dict = {}
+            if intervention == "downsample":
+                x_kwargs["autorange"] = "reversed"
             if ri == nrows:
-                fig.update_xaxes(title_text=_x_axis_title(cell, x_col), row=ri, col=ci)
+                fig.update_xaxes(
+                    title_text=_x_axis_title(cell, intervention, x_col),
+                    row=ri,
+                    col=ci,
+                    **x_kwargs,
+                )
             else:
-                fig.update_xaxes(showticklabels=False, row=ri, col=ci)
+                fig.update_xaxes(showticklabels=False, row=ri, col=ci, **x_kwargs)
 
     cell_h = min(240 * scale, 380)
     cell_w = min(260 * scale, 420)
     fig.update_layout(
         template=_plotly_template(),
-        title=dict(text="Set 1 — Main metrics", x=0.5, y=0.995),
+        title=None,
         height=min(cell_h * nrows + 120, 5200),
         width=min(cell_w * ncols + 140, 3600),
-        legend=dict(orientation="h", yanchor="top", y=-0.06, x=0.5, xanchor="center"),
-        margin=dict(t=70, b=90, l=50, r=30),
+        legend=_legend_top(),
+        margin=dict(t=90, b=60, l=50, r=30),
     )
-    # Extra headroom so per-row column titles (variant, dropout_rate, …) are not clipped.
+    # Extra headroom so per-row column titles are not clipped.
     for ann in fig.layout.annotations:
         if ann.text:
             ann.update(y=ann.y + 0.015)
@@ -243,9 +267,10 @@ def plot_set2_rnx_curves_plotly(
     subplot_titles: list[str] = []
     for intervention in row_labels:
         col_values = layout.param_values_by_row.get(intervention, [])
+        manip = manipulation_label(intervention)
         for ci in range(ncols):
             subplot_titles.append(
-                f"{intervention}: {col_values[ci]}" if ci < len(col_values) else ""
+                f"{manip}: {col_values[ci]}" if ci < len(col_values) else ""
             )
     fig = make_subplots(
         rows=nrows,
@@ -297,7 +322,7 @@ def plot_set2_rnx_curves_plotly(
                 )
             legend_shown = True
             fig.update_yaxes(
-                title_text="R_NX" if ci == 0 else None,
+                title_text=RNX_HTML if ci == 0 else None,
                 range=list(layout.y_range),
                 row=row,
                 col=col,
@@ -309,11 +334,11 @@ def plot_set2_rnx_curves_plotly(
 
     fig.update_layout(
         template=_plotly_template(),
-        title=dict(text="Set 2 — R_NX curves", x=0.5, y=0.995),
+        title=None,
         height=min(260 * scale * nrows + 120, 5200),
         width=min(260 * scale * ncols + 140, 3600),
-        legend=dict(orientation="h", yanchor="top", y=-0.06, x=0.5, xanchor="center"),
-        margin=dict(t=70, b=90, l=50, r=30),
+        legend=_legend_top(),
+        margin=dict(t=90, b=60, l=50, r=30),
     )
     return fig
 
@@ -330,7 +355,7 @@ def plot_set3_row_plotly(
     fig = make_subplots(
         rows=2,
         cols=ncols,
-        subplot_titles=list(manipulations) + [""] * ncols,
+        subplot_titles=[manipulation_label(m) for m in manipulations] + [""] * ncols,
         vertical_spacing=0.12,
         horizontal_spacing=0.06,
         shared_yaxes="rows",
@@ -372,7 +397,11 @@ def plot_set3_row_plotly(
             if ci == 0:
                 fig.update_yaxes(title_text=ylab, row=row_idx, col=ci + 1)
             if row_idx == 2:
-                fig.update_xaxes(title_text="Manipulation parameter", row=row_idx, col=ci + 1)
+                fig.update_xaxes(
+                    title_text=param_axis_label(intervention_name=intervention),
+                    row=row_idx,
+                    col=ci + 1,
+                )
             else:
                 fig.update_xaxes(showticklabels=False, row=row_idx, col=ci + 1)
 
@@ -380,7 +409,7 @@ def plot_set3_row_plotly(
         template=_plotly_template(),
         height=min(340 * scale * 2 + 60, 2000),
         width=min(280 * scale * ncols + 100, 3200),
-        legend=dict(orientation="h", yanchor="top", y=-0.06, x=0.5, xanchor="center"),
-        margin=dict(b=90),
+        legend=_legend_top(),
+        margin=dict(t=90, b=60),
     )
     return fig

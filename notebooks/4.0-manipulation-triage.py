@@ -14,12 +14,14 @@ def _(mo):
 
       **Workflow**
     1. **Coverage** — which combinations are incomplete?
-    2. **Pipeline gap** — failure at embed (`5.2-manipulation-embeddings`) vs evaluate (`6-analysis`)?
-    3. **Root-cause tags** — zero-count cells, low gene overlap, missing reference, etc.
-    4. **Zero-count audit** — which manipulation files contain empty cells (breaks scFoundation)?
-    5. **Gene vocabulary** — overlap with each FM vocab on `reference.h5ad` (dynverse vs cellxgene vs spatial).
-    6. **Reference benchmarks** — scIB cell-type / batch and trajectory metrics on reference embeddings (`5.1-reference-embeddings`).
-    7. **Drill-down** — pick a dataset for file-level detail.
+    2. **Structure nulls** — which `{model}_structure_nulls.parquet` files are present
+       under `6.3-analysis` (and which metrics CSVs lack matching nulls)?
+    3. **Pipeline gap** — failure at embed (`5.2-manipulation-embeddings`) vs evaluate (`6.3-analysis`)?
+    4. **Root-cause tags** — zero-count cells, low gene overlap, missing reference, etc.
+    5. **Zero-count audit** — which manipulation files contain empty cells (breaks scFoundation)?
+    6. **Gene vocabulary** — overlap with each FM vocab on `reference.h5ad` (dynverse vs cellxgene vs spatial).
+    7. **Reference benchmarks** — scIB cell-type / batch and trajectory metrics on reference embeddings (`5.1-reference-embeddings`).
+    8. **Drill-down** — pick a dataset for file-level detail.
 
     Known failure modes from embed logs:
     - **Zero-count cells** after `gene_dropout` / `downsample` → scFoundation `IndexError` (HER2ST A–D).
@@ -62,6 +64,7 @@ def _():
     from scfm_controlled_manipulations.io import (
         embedding_path,
         evaluation_scib_metrics_csv_path,
+        evaluation_structure_nulls_parquet_path,
         evaluation_trajectory_metrics_csv_path,
     )
     from scfm_controlled_manipulations.qc import observation_total_counts
@@ -77,7 +80,7 @@ def _():
     FM_REPO = Path.home() / "transcriptomic-fms"
 
     VAULT = Path("/vault/amoneim/scfm-controlled-manipulations")
-    ANALYSIS_ROOT = VAULT / "6-analysis"
+    ANALYSIS_ROOT = VAULT / "6.3-analysis"
     MANIPULATIONS_ROOT = VAULT / "4-manipulations"
     EMBEDDINGS_ROOT = VAULT / "5.2-manipulation-embeddings"
     REFERENCE_EMBEDDINGS_ROOT = VAULT / "5.1-reference-embeddings"
@@ -122,6 +125,7 @@ def _():
         assign_dataset_labels,
         embedding_path,
         evaluation_scib_metrics_csv_path,
+        evaluation_structure_nulls_parquet_path,
         evaluation_trajectory_metrics_csv_path,
         mo,
         pd,
@@ -371,6 +375,272 @@ def _(coverage_evaluated_pivot, dataset_label_map, plt, sns):
 
     coverage_heatmap_fig = _plot_coverage_heatmap()
     coverage_heatmap_fig
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## 2. Structure nulls coverage
+
+    Permutation null draws live in `{dataset}/evaluation/{model}_structure_nulls.parquet`
+    under **`6.3-analysis`**. A pair is **complete**
+    when the parquet exists, is non-empty, and covers every expected manipulation
+    intervention (same stems as `4-manipulations/*.h5ad`, excluding `reference`).
+
+    Also flag **metrics-without-nulls** gaps: `{model}_metrics.csv` present but no usable
+    nulls parquet (old eval / nulls skipped / write failed).
+    """)
+    return
+
+
+@app.cell
+def _(
+    ANALYSIS_ROOT,
+    MANIPULATIONS_ROOT,
+    MODELS,
+    REFERENCE_INTERVENTION_ID,
+    curated_dataset_names,
+    evaluation_structure_nulls_parquet_path,
+    pd,
+):
+    STRUCTURE_NULL_CORE_METRICS = ("distcorr", "viscore_local_sp", "viscore_global_sp")
+
+    def _nulls_path_for(dataset: str, model: str):
+        return evaluation_structure_nulls_parquet_path(ANALYSIS_ROOT / dataset, model)
+
+    def _metrics_path_for(dataset: str, model: str):
+        return ANALYSIS_ROOT / dataset / "evaluation" / f"{model}_metrics.csv"
+
+    def _expected_manip_ids(dataset: str) -> set[str]:
+        manip_dir = MANIPULATIONS_ROOT / dataset
+        if not manip_dir.is_dir():
+            return set()
+        return {
+            path.stem
+            for path in manip_dir.glob("*.h5ad")
+            if path.is_file() and path.stem != REFERENCE_INTERVENTION_ID
+        }
+
+    def _inspect_nulls(path) -> dict:
+        empty = {
+            "nulls_file_present": False,
+            "nulls_n_rows": 0,
+            "nulls_n_interventions": 0,
+            "nulls_intervention_ids": set(),
+            "nulls_n_permutations": None,
+            "nulls_has_structure_metrics": False,
+            "nulls_has_leiden": False,
+            "nulls_metric_names": "",
+        }
+        if path is None or not path.is_file() or path.stat().st_size == 0:
+            return empty
+        try:
+            frame = pd.read_parquet(
+                path,
+                columns=[
+                    "intervention_id",
+                    "metric_name",
+                    "n_permutations",
+                ],
+            )
+        except Exception:
+            return empty
+        if frame.empty:
+            return {
+                **empty,
+                "nulls_file_present": True,
+            }
+        iids = set(frame["intervention_id"].astype(str)) - {REFERENCE_INTERVENTION_ID}
+        metrics = set(frame["metric_name"].astype(str))
+        perms = pd.to_numeric(frame["n_permutations"], errors="coerce").dropna()
+        n_perms = int(perms.mode().iloc[0]) if not perms.empty else None
+        return {
+            "nulls_file_present": True,
+            "nulls_n_rows": int(len(frame)),
+            "nulls_n_interventions": int(len(iids)),
+            "nulls_intervention_ids": iids,
+            "nulls_n_permutations": n_perms,
+            "nulls_has_structure_metrics": all(m in metrics for m in STRUCTURE_NULL_CORE_METRICS),
+            "nulls_has_leiden": "leiden_ari" in metrics,
+            "nulls_metric_names": ", ".join(sorted(metrics)),
+        }
+
+    nulls_rows = []
+    for nulls_dataset in curated_dataset_names:
+        expected = _expected_manip_ids(nulls_dataset)
+        n_expected_manips = len(expected)
+        for nulls_model in MODELS:
+            nulls_path = _nulls_path_for(nulls_dataset, nulls_model)
+            metrics_path = _metrics_path_for(nulls_dataset, nulls_model)
+            metrics_present = metrics_path.is_file() and metrics_path.stat().st_size > 0
+            info = _inspect_nulls(nulls_path if nulls_path.is_file() else None)
+            covered = info["nulls_intervention_ids"] & expected if expected else info["nulls_intervention_ids"]
+            missing_ids = sorted(expected - info["nulls_intervention_ids"]) if expected else []
+            complete = (
+                n_expected_manips > 0
+                and info["nulls_file_present"]
+                and info["nulls_n_rows"] > 0
+                and len(covered) == n_expected_manips
+            )
+            nulls_rows.append(
+                {
+                    "dataset": nulls_dataset,
+                    "model": nulls_model,
+                    "expected_manips": n_expected_manips,
+                    "metrics_present": metrics_present,
+                    "nulls_file_present": info["nulls_file_present"],
+                    "nulls_n_rows": info["nulls_n_rows"],
+                    "nulls_n_interventions": info["nulls_n_interventions"],
+                    "nulls_n_covered": int(len(covered)),
+                    "nulls_n_permutations": info["nulls_n_permutations"],
+                    "nulls_has_structure_metrics": info["nulls_has_structure_metrics"],
+                    "nulls_has_leiden": info["nulls_has_leiden"],
+                    "nulls_metric_names": info["nulls_metric_names"],
+                    "nulls_complete": complete,
+                    "metrics_without_nulls": metrics_present and not complete,
+                    "missing_null_intervention_ids": ", ".join(missing_ids),
+                    "nulls_path": str(nulls_path),
+                }
+            )
+
+    nulls_long = pd.DataFrame(nulls_rows)
+    return (nulls_long,)
+
+
+@app.cell
+def _(MODELS, curated_dataset_names, nulls_long):
+    nulls_count_pivot = (
+        nulls_long.pivot(index="dataset", columns="model", values="nulls_n_covered")
+        .reindex(index=curated_dataset_names, columns=list(MODELS))
+        .fillna(0)
+        .astype(int)
+    )
+    nulls_present_pivot = (
+        nulls_long.pivot(index="dataset", columns="model", values="nulls_complete")
+        .reindex(index=curated_dataset_names, columns=list(MODELS))
+        .fillna(False)
+        .astype(int)
+    )
+    nulls_gap_pivot = (
+        nulls_long.pivot(index="dataset", columns="model", values="metrics_without_nulls")
+        .reindex(index=curated_dataset_names, columns=list(MODELS))
+        .fillna(False)
+        .astype(int)
+    )
+    n_nulls_complete = int(nulls_long["nulls_complete"].sum())
+    n_nulls_total = len(nulls_long)
+    n_nulls_file = int(nulls_long["nulls_file_present"].sum())
+    n_metrics_without_nulls = int(nulls_long["metrics_without_nulls"].sum())
+    nulls_missing_table = (
+        nulls_long[~nulls_long["nulls_complete"]]
+        [
+            [
+                "dataset",
+                "model",
+                "expected_manips",
+                "nulls_n_covered",
+                "nulls_n_permutations",
+                "metrics_present",
+                "nulls_file_present",
+                "nulls_has_structure_metrics",
+                "nulls_has_leiden",
+                "metrics_without_nulls",
+                "missing_null_intervention_ids",
+            ]
+        ]
+        .sort_values(["metrics_without_nulls", "dataset", "model"], ascending=[False, True, True])
+        .reset_index(drop=True)
+    )
+    return (
+        n_metrics_without_nulls,
+        n_nulls_complete,
+        n_nulls_file,
+        n_nulls_total,
+        nulls_count_pivot,
+        nulls_gap_pivot,
+        nulls_missing_table,
+        nulls_present_pivot,
+    )
+
+
+@app.cell(hide_code=True)
+def _(mo, n_metrics_without_nulls, n_nulls_complete, n_nulls_file, n_nulls_total):
+    mo.md(
+        f"**{n_nulls_complete} / {n_nulls_total}** dataset×model pairs have complete "
+        f"structure nulls "
+        f"({n_nulls_file} parquet files present; "
+        f"**{n_metrics_without_nulls}** pairs have metrics but incomplete/missing nulls)."
+    )
+    return
+
+
+@app.cell
+def _(
+    dataset_label_map,
+    mo,
+    nulls_count_pivot,
+    nulls_gap_pivot,
+    nulls_missing_table,
+    nulls_present_pivot,
+    plt,
+    sns,
+):
+    def _plot_nulls_heatmap(pivot_frame, *, title, cmap, vmax, cbar_label, annot=False):
+        display_pivot = pivot_frame.rename(index=dataset_label_map)
+        figure, axis = plt.subplots(
+            figsize=(8, max(6.0, 0.22 * len(display_pivot)))
+        )
+        sns.heatmap(
+            display_pivot,
+            cmap=cmap,
+            vmin=0,
+            vmax=vmax,
+            annot=annot,
+            fmt="d" if annot else None,
+            cbar_kws={"label": cbar_label},
+            linewidths=0.3,
+            linecolor="white",
+            ax=axis,
+        )
+        axis.set_title(title)
+        axis.set_xlabel("Model")
+        axis.set_ylabel("Dataset")
+        axis.tick_params(axis="y", labelsize=8)
+        figure.tight_layout()
+        return figure
+
+    nulls_count_fig = _plot_nulls_heatmap(
+        nulls_count_pivot,
+        title="Structure nulls: manipulations covered",
+        cmap="YlGn",
+        vmax=max(int(nulls_count_pivot.to_numpy().max()) if nulls_count_pivot.size else 1, 1),
+        cbar_label="# manipulation interventions with null rows",
+        annot=True,
+    )
+    nulls_present_fig = _plot_nulls_heatmap(
+        nulls_present_pivot,
+        title="Structure nulls complete (1 = all expected manips covered)",
+        cmap="tab20",
+        vmax=1,
+        cbar_label="1 = complete, 0 = missing/incomplete",
+    )
+    nulls_gap_fig = _plot_nulls_heatmap(
+        nulls_gap_pivot,
+        title="Metrics present but nulls incomplete/missing",
+        cmap="OrRd",
+        vmax=1,
+        cbar_label="1 = metrics without complete nulls",
+    )
+    mo.vstack(
+        [
+            nulls_count_fig,
+            nulls_present_fig,
+            nulls_gap_fig,
+            mo.md("### Incomplete / missing nulls"),
+            nulls_missing_table,
+        ]
+    )
     return
 
 

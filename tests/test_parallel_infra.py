@@ -102,6 +102,7 @@ class BootstrapSnapshotTest(unittest.TestCase):
                 cache_path=tmp_path,
                 stats_shift_pairwise_max_pairs=None,
                 distance_correlation_subsample_n=500,
+                structure_n_permutations=0,
             )
             path = tmp_path / "bootstrap.pkl"
             write_worker_bootstrap(path, shared)
@@ -130,6 +131,14 @@ class EvaluationConfigThreadTest(unittest.TestCase):
         )
         self.assertEqual(out["evaluation_setup_threads"], 8)
         self.assertEqual(out["evaluation_worker_threads"], 2)
+
+    def test_structure_n_permutations_default_and_validation(self) -> None:
+        out = merge_evaluation_config({"evaluation": {}})
+        self.assertEqual(out["structure_n_permutations"], 100)
+        out2 = merge_evaluation_config({"evaluation": {"structure_n_permutations": 0}})
+        self.assertEqual(out2["structure_n_permutations"], 0)
+        with self.assertRaises(ValueError):
+            merge_evaluation_config({"evaluation": {"structure_n_permutations": -1}})
 
 
 if __name__ == "__main__":

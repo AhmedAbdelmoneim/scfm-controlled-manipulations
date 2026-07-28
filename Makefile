@@ -89,6 +89,16 @@ evaluate-trajectory:
 evaluate-reference-benchmarks:
 	@scripts/run_reference_benchmarks.sh --config $(CONFIG) $(ARGS)
 
+## Reference-fit UMAP coordinates for every model/manipulation (Parquet under results_dir/umap)
+.PHONY: umap
+umap:
+	@scripts/run_umap.sh $(CONFIG)
+
+## Run UMAP for all generated manipulation_embeddings configs (pass ARGS via env vars)
+.PHONY: umap-all
+umap-all:
+	@scripts/run_generated_umaps.sh
+
 ## Profile evaluate on a synthetic fixture (see scripts/benchmark_eval.py)
 .PHONY: benchmark-eval
 benchmark-eval:
@@ -125,7 +135,7 @@ export-dashboard-bundle:
 ## Streamlit metrics dashboard (metrics_dashboard/)
 .PHONY: dashboard
 dashboard:
-	uv run --directory metrics_dashboard streamlit run Home.py
+	uv run --directory metrics_dashboard streamlit run Metrics.py
 
 
 

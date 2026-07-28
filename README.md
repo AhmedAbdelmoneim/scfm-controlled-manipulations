@@ -48,6 +48,8 @@ make evaluate-scib
 | `make validate-embed-inputs` | Check manipulation h5ads before embedding (counts, zero-count cells, model vocab overlap) | stdout report; exit 1 on errors |
 | `make evaluate` | Structure metrics (stats, shift, kNN+diffusion, clustering) | `results_dir/evaluation/{model}_metrics.csv` |
 | `make evaluate-scib` | scIB bio/batch metrics on reference embedding only | `results_dir/evaluation/{model}_scib_metrics.csv` |
+| `make umap` | Reference-fit UMAP coords for every model/manipulation | `results_dir/umap/{model}_umap.parquet` |
+| `make umap-all` | Same as `make umap` for all `configs/generated/manipulation_embeddings/*.yaml` | per-dataset Parquets under each config's `results_dir/umap/` |
 
 Both use the same `CONFIG` (default `configs/default.yaml`). Evaluation hyperparameters live under
 the top-level `evaluation:` key (see `configs/default.yaml`). Diffusion transitions are cached under
@@ -128,7 +130,8 @@ scIB uses [scib-metrics Benchmarker](https://scib-metrics.readthedocs.io/) on co
 Configurable under `evaluation:`: `k_values` (Leiden graph), `distance_metrics`,
 `leiden_resolutions`, `cell_type_col`, `batch_col`, `dataset_id`, `scib_benchmark_n_jobs` (scIB only),
 `stats_shift_pairwise_cell_subsample_n`, `stats_shift_pairwise_max_pairs`,
-`distance_correlation_subsample_n` (defaults to pairwise cell subsample when null).
+`distance_correlation_subsample_n` (`null` = all cells for structure metrics and
+`global_distance_correlation`; set an explicit integer to subsample).
 
 To run a different config:
 
@@ -136,7 +139,36 @@ To run a different config:
 make manipulate CONFIG=configs/my-run.yaml
 make evaluate CONFIG=configs/my-run.yaml
 make evaluate-scib CONFIG=configs/my-run.yaml
+make umap CONFIG=configs/my-run.yaml
 ```
+
+Optional batch over every generated manipulation-embedding config:
+
+```bash
+make umap-all
+# or in the background:
+nohup make umap-all > run_logs/umap_all_$(date +%Y%m%d_%H%M%S).log 2>&1 &
+```
+
+### UMAP output schema
+
+`make umap` fits UMAP once per model on the reference embedding (shared PCA basis when
+`embedding dim > umap_pca_preprocess_dims`), then transforms every on-disk manipulation into
+that shared 2D frame. Optional orthogonal Procrustes (`umap_procrustes_align: true`) rotates
+each manipulation embedding onto the reference before transform so models that refit their
+basis per file (e.g. PCA) remain comparable.
+
+Discovery is directory-driven: every `*.h5ad` under `manipulations_dir` except `reference` is
+processed when the matching `{model}_{intervention_id}.h5ad` exists under `embeddings_root`.
+
+Each model writes `results_dir/umap/{model}_umap.parquet` with one row per cell per
+intervention (including reference): `dataset_id`, `model`, `intervention_id`,
+`intervention_name`, `cell_id`, `umap1`, `umap2`, `coord_source` (`reference_fit` or
+`reference_transform`), `n_cells`, `seed`, `umap_n_neighbors`, `umap_min_dist`,
+`umap_metric`, `umap_pca_dims`, `procrustes_aligned`.
+
+Configurable under `evaluation:`: `umap_n_neighbors`, `umap_min_dist`, `umap_metric`,
+`umap_n_components`, `umap_pca_preprocess_dims`, `umap_procrustes_align`, `umap_workers`.
 
 Interventions are configured as YAML entries with a registry `name` and optional `kwargs`:
 

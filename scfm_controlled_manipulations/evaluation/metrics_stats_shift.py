@@ -290,12 +290,12 @@ def compute_embedding_shift(
         )
     )
 
-    if distance_correlation_subsample_n is not None and distance_metrics:
-        if ref_cache is not None:
-            dist_indices = ref_cache.pairwise_cell_indices
+    if distance_metrics:
+        if distance_correlation_subsample_n is None:
+            dist_indices = np.arange(n, dtype=np.int64)
         else:
             dist_indices = _sample_pairwise_cell_indices(
-                n, distance_correlation_subsample_n, seed=seed
+                n, int(distance_correlation_subsample_n), seed=seed
             )
         for dist_metric in distance_metrics:
             dist_corr = global_distance_correlation(
