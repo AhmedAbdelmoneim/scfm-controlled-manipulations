@@ -135,7 +135,7 @@ export-dashboard-bundle:
 ## Streamlit metrics dashboard (metrics_dashboard/)
 .PHONY: dashboard
 dashboard:
-	uv run --directory metrics_dashboard streamlit run Home.py
+	uv run --directory metrics_dashboard streamlit run Metrics.py
 
 
 

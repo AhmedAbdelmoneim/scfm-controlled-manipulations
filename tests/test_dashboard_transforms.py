@@ -122,12 +122,12 @@ class TransformTest(unittest.TestCase):
         df = self._toy_metrics()
         layout = prepare_set1_main_metrics(df, ["pca", "scgpt"])
         self.assertIn("downsample", layout.manipulations)
-        self.assertIn("ViScore local SP", layout.metric_labels)
+        self.assertIn("Local R<sub>NX</sub>", layout.metric_labels)
         self.assertIn("Leiden ARI", layout.metric_labels)
         self.assertFalse(layout.data.empty)
         self.assertEqual(layout.x_col, "param_value")
         self.assertEqual(layout.y_ranges["Leiden ARI"], (-1.0, 1.0))
-        self.assertEqual(layout.y_ranges["Distance correlation"], (0.0, 1.0))
+        self.assertEqual(layout.y_ranges["DistCorr"], (0.0, 1.0))
 
     def test_prepare_set2_rnx_curves(self) -> None:
         df = self._toy_metrics()

@@ -1766,7 +1766,7 @@ def _(mo):
 
     Three horizontal panels: **Brain (D04)**, **spatialLIBD 151507**, and
     **Dendritic cells** (Smart-seq plate). Full + bare SVG (Arial 6–7 pt,
-    11.5 × 4.5 cm full; bare 75% height, legend below).
+    11.5 × 4.5 cm; bare uses the same panel size, titles/labels stripped).
     """)
     return
 
@@ -1775,7 +1775,6 @@ def _(mo):
 def _(
     ANALYSIS_ROOT,
     FIGURE_RNX_DIR,
-    FIGURE_RNX_PUB_BARE_HEIGHT_MM,
     FIGURE_RNX_PUB_HEIGHT_MM,
     FIGURE_RNX_PUB_WIDTH_MM,
     FIGURE_RNX_TICK_FONT_SIZE,
@@ -1877,7 +1876,8 @@ def _(
     _title_fs = FIGURE_RNX_TITLE_FONT_SIZE
     _width_in = FIGURE_RNX_PUB_WIDTH_MM / 25.4
     _height_in = FIGURE_RNX_PUB_HEIGHT_MM / 25.4
-    _bare_height_in = FIGURE_RNX_PUB_BARE_HEIGHT_MM / 25.4
+    # Keep figsize + margins identical for full vs bare so panel axes match.
+    _panel_margins = dict(left=0.09, right=0.995, bottom=0.24, top=0.82)
     plt.rcParams.update(
         {
             "font.family": "sans-serif",
@@ -1965,21 +1965,19 @@ def _(
             fontsize=_title_fs,
             y=0.98,
         )
-        fig_rnx_pub.subplots_adjust(left=0.09, right=0.995, bottom=0.24, top=0.82)
+        fig_rnx_pub.subplots_adjust(**_panel_margins)
 
         fig_rnx_pub_bare, _axes_pub_bare = plt.subplots(
             1,
             len(_PUB_PANELS),
-            figsize=(_width_in, _bare_height_in),
+            figsize=(_width_in, _height_in),
             sharey=True,
             squeeze=False,
             facecolor="white",
         )
         _draw_pub_panels(_axes_pub_bare[0], bare=True)
         _add_bottom_legend(fig_rnx_pub_bare)
-        fig_rnx_pub_bare.subplots_adjust(
-            left=0.07, right=0.995, bottom=0.26, top=0.90
-        )
+        fig_rnx_pub_bare.subplots_adjust(**_panel_margins)
 
         FIGURE_RNX_DIR.mkdir(parents=True, exist_ok=True)
         _svg_full = (

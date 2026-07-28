@@ -10,7 +10,7 @@ make dashboard
 
 ### Streamlit Community Cloud
 
-- **Main file:** `metrics_dashboard/Home.py`
+- **Main file:** `metrics_dashboard/Metrics.py`
 - **App directory:** `metrics_dashboard/` (use `requirements.txt` only — do not add `uv.lock` here or Cloud will install a stale `metrics-dashboard` wheel and shadow the app code)
 - Ensure `data/dashboard_bundles/` is committed in the repo root.
 
@@ -27,9 +27,8 @@ Each bundle contains `metrics.parquet`, `summary.json`, and `manifest.json`. `me
 
 ## Pages
 
-- **Home** — dataset catalog
-- **Metrics** — main metrics, R_NX curves, and embedding shift/collapse
-- **Dataset summary** — cells, genes, cell types, batches
+- **Metrics** (landing) — neighbourhood preservation metrics and R_NX curves
+- **Datasets summary** — cells, genes, cell types, batches
 
 ## Tests
 

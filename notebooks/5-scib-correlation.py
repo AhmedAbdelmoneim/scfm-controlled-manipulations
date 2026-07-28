@@ -1378,6 +1378,81 @@ def _(
         fig.tight_layout()
         return fig
 
+    def plot_bio_vs_n_cell_types_scatter(points_df: pd.DataFrame):
+        """Scatter scIB bio conservation vs n cell types; one point per model×dataset."""
+        if points_df.empty:
+            fig, ax = plt.subplots(figsize=(5.5, 4.2), facecolor="white")
+            ax.text(
+                0.5,
+                0.5,
+                "No datasets with bio conservation and n cell types",
+                ha="center",
+                va="center",
+            )
+            ax.set_axis_off()
+            return fig
+
+        fig, ax = plt.subplots(figsize=(5.8, 4.6), facecolor="white")
+        legend_handles = []
+        for model_name in MODELS:
+            model_frame = points_df[points_df["model"].astype(str).eq(model_name)]
+            if model_frame.empty:
+                continue
+            style = MODEL_FIGURE_STYLES[model_name]
+            artist = ax.scatter(
+                model_frame["n_cell_types"],
+                model_frame["scib_cell_type_avg"],
+                c=style["color"],
+                marker=style["marker"],
+                s=36,
+                linewidths=0.5,
+                edgecolors="white",
+                label=MODEL_DISPLAY_NAMES[model_name],
+                zorder=3,
+            )
+            legend_handles.append(artist)
+
+        corr_stats = corr_with_checks(
+            points_df["n_cell_types"], points_df["scib_cell_type_avg"]
+        )
+        n_datasets = points_df["dataset_key"].astype(str).nunique()
+        ax.text(
+            0.04,
+            0.96,
+            _format_corr_annotation(corr_stats),
+            transform=ax.transAxes,
+            ha="left",
+            va="top",
+            fontsize=7,
+            bbox={"facecolor": "white", "alpha": 0.85, "edgecolor": "none"},
+        )
+        ax.set_xlabel("n cell types", fontsize=8)
+        ax.set_ylabel("scIB bio conservation", fontsize=8)
+        ax.set_title(
+            f"Bio conservation vs n cell types\n"
+            f"n={n_datasets} datasets × {points_df['model'].nunique()} methods",
+            fontsize=9,
+        )
+        ax.set_ylim(-0.05, 1.05)
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.tick_params(labelsize=7)
+        ax.yaxis.grid(
+            True, linestyle="-", linewidth=0.6, color="#D9D9D9", alpha=1.0
+        )
+        ax.xaxis.grid(False)
+        ax.set_axisbelow(True)
+        if legend_handles:
+            ax.legend(
+                handles=legend_handles,
+                frameon=False,
+                fontsize=7,
+                title="Model",
+                title_fontsize=7,
+                loc="lower right",
+            )
+        fig.tight_layout()
+        return fig
+
     def build_manip_vs_reference_frame(
         project_by_manip_df: pd.DataFrame,
         correlation_plot_df: pd.DataFrame,
@@ -1551,6 +1626,7 @@ def _(
         filter_correlation_tables,
         metric_heatmap_table,
         plot_bio_vs_batch_scatter,
+        plot_bio_vs_n_cell_types_scatter,
         plot_correlation_scatter_grid,
         plot_main_correlation_figure,
         plot_metric_heatmap,
@@ -2141,6 +2217,93 @@ def _(
             bio_vs_batch_fig,
             mo.md(_caption),
             bio_batch_points_df,
+        ]
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md("""
+    ## 6b) Bio conservation vs n cell types
+
+    Pooled scatter over curated datasets with cell-type scIB scores. Each point is
+    one model×dataset; *x* = `n_cell_types` from `data/test-datasets.csv`,
+    *y* = mean scIB bio-conservation score.
+    """)
+    return
+
+
+@app.cell
+def _(
+    FIGURE_4_DIR,
+    FIGURE_4_EXPORT_DPI,
+    correlation_plot_df,
+    mo,
+    n_cell_types_lookup,
+    pd,
+    plot_bio_vs_n_cell_types_scatter,
+):
+    bio_vs_nt_points_df = correlation_plot_df.dropna(
+        subset=["scib_cell_type_avg", "model", "dataset_key"]
+    ).copy()
+    bio_vs_nt_points_df["n_cell_types"] = (
+        bio_vs_nt_points_df["dataset_key"].astype(str).map(n_cell_types_lookup)
+    )
+    bio_vs_nt_points_df["n_cell_types"] = pd.to_numeric(
+        bio_vs_nt_points_df["n_cell_types"], errors="coerce"
+    )
+    bio_vs_nt_points_df = bio_vs_nt_points_df.dropna(subset=["n_cell_types"])
+    bio_vs_nt_points_df = bio_vs_nt_points_df.drop_duplicates(
+        ["dataset_key", "model"], keep="first"
+    ).sort_values(["dataset_key", "model"], kind="stable")
+
+    bio_vs_nt_fig = plot_bio_vs_n_cell_types_scatter(bio_vs_nt_points_df)
+    _n_ds = (
+        int(bio_vs_nt_points_df["dataset_key"].nunique())
+        if not bio_vs_nt_points_df.empty
+        else 0
+    )
+    _n_pts = len(bio_vs_nt_points_df)
+    _png = FIGURE_4_DIR / "bio_conservation_vs_n_cell_types.png"
+    FIGURE_4_DIR.mkdir(parents=True, exist_ok=True)
+    bio_vs_nt_fig.savefig(
+        _png,
+        format="png",
+        dpi=FIGURE_4_EXPORT_DPI,
+        bbox_inches="tight",
+        pad_inches=0.05,
+        facecolor=bio_vs_nt_fig.get_facecolor(),
+    )
+    _caption = (
+        f"**Figure.** scIB bio conservation versus number of annotated cell "
+        f"types. Each point is one model×dataset pair ({_n_pts} points; "
+        f"{_n_ds} curated datasets with cell-type labels). The *x*-axis is "
+        "`n_cell_types` from the curated dataset table; the *y*-axis is the "
+        "mean of scIB bio-conservation metrics on the reference embedding. "
+        "Points are coloured and shaped by model (PCA, scGPT, Geneformer, "
+        "scFoundation, SCimilarity, scConcept). Pearson *r* and Spearman ρ "
+        "with *p*-values (inset) summarise the association across all "
+        "model×dataset points."
+    )
+    mo.vstack(
+        [
+            mo.md(f"Saved `{_png}`."),
+            bio_vs_nt_fig,
+            mo.md(_caption),
+            bio_vs_nt_points_df[
+                [
+                    c
+                    for c in (
+                        "dataset_label",
+                        "dataset_key",
+                        "model",
+                        "n_cell_types",
+                        "scib_cell_type_avg",
+                    )
+                    if c in bio_vs_nt_points_df.columns
+                ]
+            ],
         ]
     )
     return

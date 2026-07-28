@@ -8,6 +8,7 @@ import streamlit as st
 
 from metrics_dashboard.catalog import discover_models
 from metrics_dashboard.config import MODEL_ORDER, bundle_root
+from metrics_dashboard.labels import dataset_label
 from metrics_dashboard.style import render_theme_sidebar
 
 
@@ -27,6 +28,7 @@ def render_sidebar_controls(datasets: list[str]) -> DashboardControls | None:
     selected_dataset = st.sidebar.selectbox(
         "Dataset",
         datasets,
+        format_func=dataset_label,
         help="Select one dataset to view.",
     )
     if not selected_dataset:

@@ -104,9 +104,9 @@ class DashboardMetric:
 DASHBOARD_METRICS: dict[str, DashboardMetric] = {
     "viscore_local_sp": DashboardMetric(
         key="viscore_local_sp",
-        label="ViScore local SP",
+        label="Local R<sub>NX</sub>",
         description=(
-            "ViScore local structure preservation (Sl): AUC of the R_NX curve with log K axis. "
+            "Local neighbourhood preservation (ViScore Sl): AUC of the R_NX curve with log K axis. "
             "Higher is better; bounded in [-1, 1]."
         ),
         metric_category="structure_metrics",
@@ -115,9 +115,9 @@ DASHBOARD_METRICS: dict[str, DashboardMetric] = {
     ),
     "viscore_global_sp": DashboardMetric(
         key="viscore_global_sp",
-        label="ViScore global SP",
+        label="Global R<sub>NX</sub>",
         description=(
-            "ViScore global structure preservation (Sg): AUC of the R_NX curve with linear K axis. "
+            "Global neighbourhood preservation (ViScore Sg): AUC of the R_NX curve with linear K axis. "
             "Higher is better; bounded in [-1, 1]."
         ),
         metric_category="structure_metrics",
@@ -126,7 +126,7 @@ DASHBOARD_METRICS: dict[str, DashboardMetric] = {
     ),
     "distcorr": DashboardMetric(
         key="distcorr",
-        label="Distance correlation",
+        label="DistCorr",
         description=(
             "Székely distance correlation between reference and manipulated distance matrices. "
             "Higher is better."
@@ -161,26 +161,6 @@ MAIN_METRICS = [DASHBOARD_METRICS[key] for key in MAIN_METRIC_KEYS]
 
 # Fixed subplot scale (formerly a sidebar slider).
 DEFAULT_PLOT_SCALE = 1.25
-
-PLOT_SET_DESCRIPTIONS = {
-    "set1": (
-        "Main metrics across manipulation strength. Metric/manipulation panels show "
-        "manipulation parameter on the x-axis and metric value on the y-axis. "
-        "Colored lines = models; fixed default y-ranges make panels comparable. "
-        "Bands = mean ± 1 std across cells; dashed = permutation null mean."
-    ),
-    "set2": (
-        "R_NX curves in depth. Rows are manipulation types, columns are manipulation "
-        "parameters, x-axis is neighborhood size k, y-axis is R_NX, and colored lines "
-        "are models."
-    ),
-    "set3": (
-        "Columns = manipulation; x-axis = sweep level (numeric fraction/rate/k or shuffle "
-        "variant). Top row: within-manipulation pairwise distance (collapse; reference point "
-        "at x=0). Bottom row: per-cell shift from reference divided by ref within-cluster "
-        "distance. Lines = models."
-    ),
-}
 
 SET3_COLLAPSE_METRIC = "within_man_pairwise_l2"
 SET3_SHIFT_METRIC = "paired_cell_l2_norm"
