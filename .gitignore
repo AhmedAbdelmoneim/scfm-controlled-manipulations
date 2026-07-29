@@ -207,3 +207,6 @@ run_logs/
 scripts/*
 results/*
 figures/*
+
+# marimo output
+__marimo__/
