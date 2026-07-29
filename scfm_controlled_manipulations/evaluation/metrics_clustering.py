@@ -191,7 +191,7 @@ def compute_clustering_metrics(
     intervention_name: str,
     seed: int,
     distance_metrics: list[str],
-    k_values: list[int],
+    leiden_k: int,
     leiden_resolutions: list[float],
     cache_dir: Path | None = None,
     leiden_cache: LeidenCache | None = None,
@@ -202,85 +202,86 @@ def compute_clustering_metrics(
     n_cells = bundle.emb_ref.shape[0]
     ref, man = bundle.emb_ref, bundle.emb_man
     n_perms = int(structure_n_permutations)
+    k = int(leiden_k)
 
-    n_jobs = len(distance_metrics) * len(k_values) * len(leiden_resolutions)
+    n_jobs = len(distance_metrics) * len(leiden_resolutions)
     logger.info(
-        "clustering_metrics: intervention=%s n_cells=%d (%d Leiden pairs; n_permutations=%d)",
+        "clustering_metrics: intervention=%s n_cells=%d k=%d (%d Leiden pairs; n_permutations=%d)",
         intervention_id,
         n_cells,
+        k,
         n_jobs,
         n_perms,
     )
 
     job_i = 0
     for metric in distance_metrics:
-        for k in k_values:
-            for resolution in leiden_resolutions:
-                job_i += 1
-                t0 = time.perf_counter()
-                ref_labels, man_labels = _leiden_pair_labels(
-                    ref,
-                    man,
-                    k=k,
-                    metric=metric,
-                    resolution=resolution,
-                    seed=seed,
-                    cache_dir=cache_dir,
+        for resolution in leiden_resolutions:
+            job_i += 1
+            t0 = time.perf_counter()
+            ref_labels, man_labels = _leiden_pair_labels(
+                ref,
+                man,
+                k=k,
+                metric=metric,
+                resolution=resolution,
+                seed=seed,
+                cache_dir=cache_dir,
+                dataset_id=dataset_id,
+                model=model,
+                intervention_id=intervention_id,
+                leiden_cache=leiden_cache,
+            )
+            ari = float(adjusted_rand_score(ref_labels, man_labels))
+            n_ref_clusters = float(len(np.unique(ref_labels)))
+            n_manip_clusters = float(len(np.unique(man_labels)))
+            logger.info(
+                "clustering_metrics: Leiden %d/%d done in %.1fs (ARI=%.4f)",
+                job_i,
+                n_jobs,
+                time.perf_counter() - t0,
+                ari,
+            )
+            rows.append(
+                _row(
                     dataset_id=dataset_id,
                     model=model,
                     intervention_id=intervention_id,
-                    leiden_cache=leiden_cache,
+                    intervention_name=intervention_name,
+                    distance_metric=metric,
+                    k=k,
+                    resolution=resolution,
+                    metric_name="leiden_ari",
+                    summary=scalar_summary(ari),
+                    n_cells=n_cells,
+                    seed=seed,
+                    n_ref_clusters=n_ref_clusters,
+                    n_manip_clusters=n_manip_clusters,
                 )
-                ari = float(adjusted_rand_score(ref_labels, man_labels))
-                n_ref_clusters = float(len(np.unique(ref_labels)))
-                n_manip_clusters = float(len(np.unique(man_labels)))
-                logger.info(
-                    "clustering_metrics: Leiden %d/%d done in %.1fs (ARI=%.4f)",
-                    job_i,
-                    n_jobs,
-                    time.perf_counter() - t0,
-                    ari,
-                )
-                rows.append(
-                    _row(
+            )
+            if n_perms > 0:
+                null_rows.append(
+                    make_structure_null_row(
                         dataset_id=dataset_id,
                         model=model,
                         intervention_id=intervention_id,
                         intervention_name=intervention_name,
+                        metric_name="leiden_ari",
+                        space="embedding",
+                        null_values=_leiden_ari_null_values(
+                            ref_labels,
+                            man_labels,
+                            n_permutations=n_perms,
+                            seed=seed,
+                        ),
+                        seed=seed,
+                        n_permutations=n_perms,
+                        n_cells_null=int(n_cells),
                         distance_metric=metric,
                         k=k,
-                        resolution=resolution,
-                        metric_name="leiden_ari",
-                        summary=scalar_summary(ari),
-                        n_cells=n_cells,
-                        seed=seed,
-                        n_ref_clusters=n_ref_clusters,
-                        n_manip_clusters=n_manip_clusters,
+                        resolution=float(resolution),
                     )
                 )
-                if n_perms > 0:
-                    null_rows.append(
-                        make_structure_null_row(
-                            dataset_id=dataset_id,
-                            model=model,
-                            intervention_id=intervention_id,
-                            intervention_name=intervention_name,
-                            metric_name="leiden_ari",
-                            space="embedding",
-                            null_values=_leiden_ari_null_values(
-                                ref_labels,
-                                man_labels,
-                                n_permutations=n_perms,
-                                seed=seed,
-                            ),
-                            seed=seed,
-                            n_permutations=n_perms,
-                            n_cells_null=int(n_cells),
-                            distance_metric=metric,
-                            k=int(k),
-                            resolution=float(resolution),
-                        )
-                    )
 
     metrics_df = pd.DataFrame(rows)
     if n_perms <= 0:

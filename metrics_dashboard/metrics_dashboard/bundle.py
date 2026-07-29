@@ -25,6 +25,13 @@ SCIB_METRIC_CATEGORIES = frozenset(
         "batch_correction_metrics",
     }
 )
+# Keep only paper-facing metric families in dashboard bundles.
+PAPER_METRIC_CATEGORIES = frozenset(
+    {
+        "structure_metrics",
+        "clustering_metrics",
+    }
+)
 
 
 def drop_scib_metrics(df: pd.DataFrame) -> pd.DataFrame:
@@ -32,6 +39,13 @@ def drop_scib_metrics(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty or "metric_category" not in df.columns:
         return df
     return df[~df["metric_category"].astype(str).isin(SCIB_METRIC_CATEGORIES)].copy()
+
+
+def keep_paper_metrics(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep structure + clustering rows only (drop shift/stats/intrinsic/trajectory extras)."""
+    if df.empty or "metric_category" not in df.columns:
+        return df
+    return df[df["metric_category"].astype(str).isin(PAPER_METRIC_CATEGORIES)].copy()
 
 
 def coerce_metrics_for_parquet(df: pd.DataFrame) -> pd.DataFrame:
@@ -218,7 +232,7 @@ def load_metrics_from_legacy(
     if not frames:
         return pd.DataFrame()
 
-    metrics_df = drop_scib_metrics(pd.concat(frames, ignore_index=True))
+    metrics_df = keep_paper_metrics(drop_scib_metrics(pd.concat(frames, ignore_index=True)))
     if "dataset_id" not in metrics_df.columns or metrics_df["dataset_id"].isna().all():
         metrics_df["dataset_id"] = dataset_id
 
@@ -257,7 +271,7 @@ def load_metrics_table(
         df = pd.read_parquet(bundle_path)
         if models is not None:
             df = df[df["model"].astype(str).isin(models)]
-        df = drop_scib_metrics(df)
+        df = keep_paper_metrics(drop_scib_metrics(df))
         df["model"] = pd.Categorical(
             df["model"].astype(str), categories=MODEL_ORDER, ordered=True
         )
@@ -280,8 +294,10 @@ def build_metrics_table(
         df = pd.read_parquet(dataset_root / METRICS_FILENAME)
         if models is not None:
             df = df[df["model"].astype(str).isin(models)]
-        return drop_scib_metrics(df)
-    return drop_scib_metrics(load_metrics_from_legacy(dataset_id, dataset_root, models))
+        return keep_paper_metrics(drop_scib_metrics(df))
+    return keep_paper_metrics(
+        drop_scib_metrics(load_metrics_from_legacy(dataset_id, dataset_root, models))
+    )
 
 
 def export_dataset_bundle(

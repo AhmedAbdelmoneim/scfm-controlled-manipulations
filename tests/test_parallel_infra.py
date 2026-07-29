@@ -96,11 +96,10 @@ class BootstrapSnapshotTest(unittest.TestCase):
                 ref_id="reference",
                 dataset_id="ds",
                 seed=7,
-                k_values=[5],
+                leiden_k=5,
                 distance_metrics=["euclidean"],
                 leiden_resolutions=[1.0],
                 cache_path=tmp_path,
-                stats_shift_pairwise_max_pairs=None,
                 distance_correlation_subsample_n=500,
                 structure_n_permutations=0,
             )

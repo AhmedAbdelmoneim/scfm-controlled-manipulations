@@ -69,7 +69,6 @@ PARAM_KEYS = {
     "gene_dropout": "dropout_rate",
     "local_smoothing": "k",
     "poisson_resampling": "iterations",
-    "gene_shuffle": "variant",
 }
 
 MANIPULATION_ORDER = [
@@ -77,7 +76,6 @@ MANIPULATION_ORDER = [
     "gene_dropout",
     "poisson_resampling",
     "local_smoothing",
-    "gene_shuffle",
 ]
 
 REFERENCE_INTERVENTION_NAMES = frozenset({"reference"})
@@ -162,12 +160,8 @@ MAIN_METRICS = [DASHBOARD_METRICS[key] for key in MAIN_METRIC_KEYS]
 # Fixed subplot scale (formerly a sidebar slider).
 DEFAULT_PLOT_SCALE = 1.25
 
-SET3_COLLAPSE_METRIC = "within_man_pairwise_l2"
-SET3_SHIFT_METRIC = "paired_cell_l2_norm"
-SET3_CATEGORY = "embedding_shift"
-SET3_SPACE = "embedding"
-SET3_COLLAPSE_YLABEL = "Within-cluster distance"
-SET3_SHIFT_YLABEL = "Paired shift / ref within"
+# Leiden neighbour count used in paper evaluation (filter legacy multi-k bundles).
+LEIDEN_K = 15
 
 
 def bundle_root() -> Path:

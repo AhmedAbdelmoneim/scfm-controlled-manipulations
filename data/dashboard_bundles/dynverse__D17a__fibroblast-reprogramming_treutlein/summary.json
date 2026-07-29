@@ -1,8 +1,0 @@
-{
-  "dataset_id": "dynverse__D17a__fibroblast-reprogramming_treutlein",
-  "n_cells": 355,
-  "n_genes": 2940,
-  "n_cell_types": 7,
-  "n_batches": 0,
-  "cell_type_column": "cell_type"
-}

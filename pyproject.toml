@@ -35,7 +35,6 @@ dependencies = [
     "ruff",
     "scanpy",
     "scib-metrics",
-    "scikit-dimension>=0.3.4",
     "scikit-learn",
     "scikit-misc>=0.5.2",
     "viscore @ git+https://github.com/saeyslab/ViScore.git",

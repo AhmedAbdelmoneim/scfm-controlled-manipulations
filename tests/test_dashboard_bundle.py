@@ -33,8 +33,8 @@ class BundleExportTest(unittest.TestCase):
                     "model": ["pca"],
                     "intervention_id": ["down_a"],
                     "intervention_name": ["downsample"],
-                    "metric_category": ["knn_metrics"],
-                    "metric_name": ["trustworthiness"],
+                    "metric_category": ["structure_metrics"],
+                    "metric_name": ["distcorr"],
                     "space": ["embedding"],
                     "value_mean": [0.5],
                     "value_std": [0.1],
@@ -95,8 +95,8 @@ class BundleExportTest(unittest.TestCase):
                     "model": "pca",
                     "intervention_id": "down_a",
                     "intervention_name": "downsample",
-                    "metric_category": "knn_metrics",
-                    "metric_name": "trustworthiness",
+                    "metric_category": "structure_metrics",
+                    "metric_name": "distcorr",
                     "space": "embedding",
                     "value_mean": 0.5,
                     "value_std": 0.1,
@@ -109,18 +109,18 @@ class BundleExportTest(unittest.TestCase):
                 {
                     "dataset_id": ds,
                     "model": "pca",
-                    "intervention_id": "shuffle_a",
-                    "intervention_name": "gene_shuffle",
-                    "metric_category": "knn_metrics",
-                    "metric_name": "trustworthiness",
+                    "intervention_id": "down_b",
+                    "intervention_name": "downsample",
+                    "metric_category": "structure_metrics",
+                    "metric_name": "distcorr",
                     "space": "embedding",
                     "value_mean": 0.3,
                     "value_std": 0.1,
                     "k": 15,
                     "n_cells": 10,
                     "seed": 0,
-                    "param_key": "variant",
-                    "param_value": "chromosome",
+                    "param_key": "fraction",
+                    "param_value": 0.2,
                 },
             ]
             pd.DataFrame(rows).to_csv(ev / "pca_metrics.csv", index=False)
@@ -129,7 +129,7 @@ class BundleExportTest(unittest.TestCase):
             loaded = pd.read_parquet(out / METRICS_FILENAME)
             variants = set(loaded["param_value"].astype(str))
             self.assertIn("0.5", variants)
-            self.assertIn("chromosome", variants)
+            self.assertIn("0.2", variants)
 
 
 if __name__ == "__main__":

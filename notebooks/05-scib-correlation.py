@@ -26,7 +26,8 @@ def _(mo):
 @app.cell
 def _():
     import sys
-    from pathlib import Path
+    import os
+from pathlib import Path
     import warnings
 
     import marimo as mo
@@ -43,8 +44,18 @@ def _():
     from scfm_controlled_manipulations.dataset_labels import assign_dataset_labels
     from scfm_controlled_manipulations.io import evaluation_structure_nulls_parquet_path
 
-    ANALYSIS_ROOT = Path("/vault/amoneim/scfm-controlled-manipulations/6.2-analysis")
-    REFERENCE_ROOT = Path("/vault/amoneim/scfm-controlled-manipulations/6-analysis")
+    ANALYSIS_ROOT = Path(
+        os.environ.get(
+            "SCFM_ANALYSIS_ROOT",
+            "/vault/amoneim/scfm-controlled-manipulations/6.2-analysis",
+        )
+    )
+    REFERENCE_ROOT = Path(
+        os.environ.get(
+            "SCFM_REFERENCE_ROOT",
+            "/vault/amoneim/scfm-controlled-manipulations/6-analysis",
+        )
+    )
     CURATED_DATASETS_CSV = REPO_ROOT / "data" / "test-datasets.csv"
     FIGURE_4_DIR = REPO_ROOT / "figures" / "figure_4"
     FIGURE_4_DIR.mkdir(parents=True, exist_ok=True)
@@ -55,6 +66,7 @@ def _():
     EXCLUDED_SCIB_METRICS = {
         "nmi_ari_cluster_labels_kmeans_ari",
         "nmi_ari_cluster_labels_kmeans_nmi",
+        "pcr_comparison",
     }
     EXCLUDED_TRAJECTORY_METRICS = {"frac_connected"}
     EXCLUDED_INTERVENTIONS = {"reference"}

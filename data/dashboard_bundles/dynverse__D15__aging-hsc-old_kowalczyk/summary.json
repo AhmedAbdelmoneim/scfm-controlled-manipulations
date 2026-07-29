@@ -1,8 +1,0 @@
-{
-  "dataset_id": "dynverse__D15__aging-hsc-old_kowalczyk",
-  "n_cells": 873,
-  "n_genes": 2509,
-  "n_cell_types": 3,
-  "n_batches": 0,
-  "cell_type_column": "cell_type"
-}

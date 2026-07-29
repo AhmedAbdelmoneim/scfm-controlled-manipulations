@@ -50,7 +50,8 @@ def _(mo):
 @app.cell
 def _():
     import warnings
-    from pathlib import Path
+    import os
+from pathlib import Path
 
     import marimo as mo
     import matplotlib.pyplot as plt
@@ -81,12 +82,25 @@ def _():
     REPO_ROOT = _repo_root()
     CURATED_DATASETS_PATH = REPO_ROOT / "data" / "test-datasets.csv"
     DEFAULT_CONFIG_PATH = REPO_ROOT / "configs" / "default.yaml"
-    VAULT_ROOT = Path("/vault/amoneim/scfm-controlled-manipulations")
-    ANALYSIS_ROOT = VAULT_ROOT / "6.2-analysis"
+    VAULT_ROOT = Path(
+        os.environ.get(
+            "SCFM_VAULT_ROOT",
+            "/vault/amoneim/scfm-controlled-manipulations",
+        )
+    )
+    ANALYSIS_ROOT = Path(
+        os.environ.get("SCFM_ANALYSIS_ROOT", str(VAULT_ROOT / "6.2-analysis"))
+    )
     # Matched ref + man cell sets (source of cell-type labels for the UMAP grid)
-    MAN_EMB_ROOT = VAULT_ROOT / "5.2-manipulation-embeddings"
+    MAN_EMB_ROOT = Path(
+        os.environ.get(
+            "SCFM_MAN_EMB_ROOT", str(VAULT_ROOT / "5.2-manipulation-embeddings")
+        )
+    )
     # Precomputed reference-fit UMAP coordinates (ref + all manips, procrustes-aligned)
-    UMAP_COORDS_ROOT = VAULT_ROOT / "6-analysis"
+    UMAP_COORDS_ROOT = Path(
+        os.environ.get("SCFM_UMAP_ROOT", str(VAULT_ROOT / "6-analysis"))
+    )
     GEO_RATIO_CACHE_PATH = REPO_ROOT / "notebooks" / "dataset_geo_eucl_ratio.csv"
     DATASET_PROFILE_CACHE_PATH = REPO_ROOT / "notebooks" / "dataset_pca_profile.csv"
     # §7 UMAP grid reads saved coords; flip off to skip the panel entirely.
@@ -175,17 +189,6 @@ def _():
     }
     PRIMARY_METRICS = ("Local RNX", "Global RNX")
     SYNTHESIS_METRIC = "Local RNX"
-    # Embedding shift / collapse diagnostics (man vs reference)
-    SHIFT_METRICS = (
-        "paired_cell_l2_norm",
-        "within_ref_pairwise_l2",
-        "within_man_pairwise_l2",
-        "shift_pairwise_cosine",
-        "mean_row_l2_norm_man",
-        "mean_row_l2_norm_ref",
-        "col_variance_man",
-        "col_variance_ref",
-    )
     # "Other" is intentionally excluded: tech-faceted figures filter on TECH_ORDER.
     TECH_ORDER = ("Plate", "Droplet", "Spatial")
     FOCUS_MODELS = ("pca", "scfoundation", "geneformer", "scconcept")
@@ -279,7 +282,6 @@ def _():
         RANK_FIGURE_TICK_FONT_SIZE,
         RANK_FIGURE_WIDTH_MM,
         RUN_COLLAPSE_UMAPS,
-        SHIFT_METRICS,
         TECH_ORDER,
         UMAP_COORDS_ROOT,
         apply_metric_ylim,
@@ -311,7 +313,6 @@ def _(
     MODELS,
     MODEL_DISPLAY_NAMES,
     PARAM_KEYS,
-    SHIFT_METRICS,
     assign_dataset_labels,
     evaluation_structure_nulls_parquet_path,
     expand_intervention_specs,
@@ -395,69 +396,9 @@ def _(
         _metrics_raw["value_mean"], errors="coerce"
     )
 
-    # --- Man vs ref shift / collapse diagnostics ---
-    _shift_raw = _metrics_all[
-        _metrics_all["metric_name"].astype(str).isin(SHIFT_METRICS)
-        & _metrics_all["space"].astype(str).eq("embedding")
-        & ~_metrics_all["intervention_name"].astype(str).eq("reference")
-    ].copy()
-    _shift_raw["value_mean"] = pd.to_numeric(
-        _shift_raw["value_mean"], errors="coerce"
-    )
-    shift = (
-        _shift_raw.groupby(
-            [
-                "dataset",
-                "model",
-                "intervention_id",
-                "intervention_name",
-                "metric_name",
-            ],
-            observed=True,
-            as_index=False,
-        )
-        .agg(value=("value_mean", "mean"), n_cells=("n_cells", "first"))
-        .pivot_table(
-            index=[
-                "dataset",
-                "model",
-                "intervention_id",
-                "intervention_name",
-                "n_cells",
-            ],
-            columns="metric_name",
-            values="value",
-            aggfunc="first",
-        )
-        .reset_index()
-    )
-    shift = shift.merge(
-        _param_lu, on=["intervention_id", "intervention_name"], how="left"
-    ).merge(_meta, on="dataset", how="inner")
-    shift["param_value"] = pd.to_numeric(shift["param_value"], errors="coerce")
-    shift["model_display"] = shift["model"].map(
-        lambda _m: MODEL_DISPLAY_NAMES.get(_m, _m)
-    )
-    shift["tech_group"] = [
-        tech_group(_t, _lab, _ds)
-        for _t, _lab, _ds in zip(
-            shift["Technology"], shift["dataset_label"], shift["dataset"]
-        )
-    ]
-    for _num_col in SHIFT_METRICS:
-        if _num_col in shift.columns:
-            shift[_num_col] = pd.to_numeric(shift[_num_col], errors="coerce")
-    shift["spread_ratio"] = (
-        shift["within_man_pairwise_l2"] / shift["within_ref_pairwise_l2"]
-    )
-    shift["var_ratio"] = shift["col_variance_man"] / shift["col_variance_ref"]
-    shift["norm_ratio"] = (
-        shift["mean_row_l2_norm_man"] / shift["mean_row_l2_norm_ref"]
-    )
-    shift["rel_disp"] = (
-        shift["paired_cell_l2_norm"] / shift["within_ref_pairwise_l2"]
-    )
-    del _metrics_all, _shift_raw
+    # Shift/collapse metrics removed from the paper evaluation path.
+    shift = pd.DataFrame()
+    del _metrics_all
 
     long = (
         _metrics_raw.groupby(
@@ -563,20 +504,7 @@ def _(
         on="dataset",
         how="left",
     )
-    shift = shift.merge(
-        _geo[["dataset", "geo_eucl_ratio"]], on="dataset", how="left"
-    ).merge(
-        _prof[
-            [
-                "dataset",
-                "mean_total_counts",
-                "mean_genes_detected",
-                "n_genes",
-            ]
-        ],
-        on="dataset",
-        how="left",
-    )
+    # shift tables omitted
 
     avg = (
         long.groupby(
@@ -609,39 +537,7 @@ def _(
         )
     )
     # Sweep-mean shift summary (aligned with avg grain)
-    shift_avg = (
-        shift.groupby(
-            ["dataset", "model", "intervention_name"],
-            observed=True,
-            as_index=False,
-        )
-        .agg(
-            paired_cell_l2_norm=("paired_cell_l2_norm", "mean"),
-            within_ref_pairwise_l2=("within_ref_pairwise_l2", "mean"),
-            within_man_pairwise_l2=("within_man_pairwise_l2", "mean"),
-            shift_pairwise_cosine=("shift_pairwise_cosine", "mean"),
-            spread_ratio=("spread_ratio", "mean"),
-            var_ratio=("var_ratio", "mean"),
-            norm_ratio=("norm_ratio", "mean"),
-            rel_disp=("rel_disp", "mean"),
-            n_cells=("n_cells", "first"),
-        )
-        .merge(
-            shift[
-                [
-                    "dataset",
-                    "dataset_label",
-                    "tech_group",
-                    "n_cell_types",
-                    "geo_eucl_ratio",
-                    "model_display",
-                    "model",
-                ]
-            ].drop_duplicates(["dataset", "model"]),
-            on=["dataset", "model"],
-            how="left",
-        )
-    )
+    shift_avg = pd.DataFrame()
     n_curated = len(_curated_names)
     return avg, long, shift_avg
 
@@ -5053,455 +4949,14 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 6. Geneformer hypothesis — collapse within, separation between
+    ## 6. Embedding shift / collapse diagnostics
 
-    **Hypothesis.** Geneformer maps *similar* cells toward the same embedding
-    position (local / within-neighborhood collapse) while still keeping *different*
-    clusters apart. Local structure scores then track **n cell types**: with more
-    types, each cell’s immediate neighborhood is a tighter, more distinct pocket, so
-    Local RNX / DistCorr look better even if absolute geometry is compressed.
-
-    Absolute L2 scales differ wildly across models, so every geometric quantity here
-    is **normalized by `within_ref_pairwise_l2`** (or is already a ratio to reference):
-
-    - `spread_ratio = within_man / within_ref` — overall pairwise collapse (<1) / expansion
-    - `var_ratio = var_man / var_ref`, `norm_ratio = ‖row‖_man / ‖row‖_ref`
-    - `rel_disp = paired_cell_l2 / within_ref`
-    - Leiden ARI / DistCorr / Local RNX — structure scores (null-corrected)
-
-    Diagnostic signature if the hypothesis holds: Geneformer sits at **low
-    spread_ratio** (collapse) with **high Leiden / DistCorr** (clusters still
-    separated), and **Local RNX rises with n_types** more than Leiden does.
+    Removed from the publish evaluation path (not used in the paper figures).
+    Per-cell neighbourhood preservation for Geneformer is covered in
+    `04-rnx-scale-dependence.py`.
     """)
     return
 
-
-@app.cell
-def _(
-    MODELS,
-    MODEL_DISPLAY_NAMES,
-    MODEL_PALETTE,
-    apply_metric_ylim,
-    apply_y_grid,
-    avg,
-    corr_heatmap,
-    fmt,
-    mo,
-    np,
-    pd,
-    plt,
-    shift_avg,
-    stats,
-):
-    _blocks = []
-    _FOCUS = ("geneformer", "pca", "scfoundation", "scimilarity")
-    _STRUCT = ("Local RNX", "Global RNX", "DistCorr", "Leiden ARI")
-
-    # Wide structure scores + ref-normalized geometry under downsample
-    _wide = (
-        avg[
-            avg["intervention_name"].eq("downsample")
-            & avg["canonical"].isin(_STRUCT)
-        ]
-        .pivot_table(
-            index=["dataset", "model", "model_display", "n_cell_types", "tech_group"],
-            columns="canonical",
-            values="score",
-            aggfunc="mean",
-        )
-        .reset_index()
-    )
-    _geom = shift_avg[shift_avg["intervention_name"].eq("downsample")][
-        [
-            "dataset",
-            "model",
-            "spread_ratio",
-            "var_ratio",
-            "norm_ratio",
-            "rel_disp",
-            "within_ref_pairwise_l2",
-        ]
-    ]
-    _j = _wide.merge(_geom, on=["dataset", "model"], how="inner")
-    _j["collapse"] = 1.0 - _j["spread_ratio"]  # >0 ⇒ man cloud tighter than ref
-
-    # --- 1. Collapse vs separation (ref-normalized) ---
-    _blocks.append(
-        mo.md(
-            "### Collapse vs cluster separation (downsample)\n\n"
-            "x = `spread_ratio` (within_man / within_ref). "
-            "y = structure score. Hypothesis: Geneformer leftward (collapsed) but "
-            "still high on Leiden / DistCorr."
-        )
-    )
-    fig_cv, _axes_cv = plt.subplots(1, 3, figsize=(11.5, 3.6), sharex=True)
-    for _ax, _ycol, _ylab in zip(
-        _axes_cv,
-        ("Leiden ARI", "DistCorr", "Local RNX"),
-        ("Leiden ARI", "DistCorr", "Local RNX"),
-    ):
-        for _model in MODELS:
-            _s = _j[_j["model"].eq(_model)].dropna(subset=["spread_ratio", _ycol])
-            _ax.scatter(
-                _s["spread_ratio"],
-                _s[_ycol],
-                s=14,
-                alpha=0.6,
-                c=MODEL_PALETTE[_model],
-                label=MODEL_DISPLAY_NAMES[_model],
-                edgecolors="white",
-                linewidths=0.15,
-            )
-        _ax.axvline(1.0, color="#888", ls="--", lw=0.8)
-        _ax.set_xlabel("spread_ratio (man / within_ref)", fontsize=7)
-        _ax.set_ylabel(_ylab, fontsize=7)
-        _ax.set_title(_ylab, fontsize=8)
-        apply_metric_ylim(_ax)
-        apply_y_grid(_ax)
-        _ax.spines[["top", "right"]].set_visible(False)
-    _axes_cv[0].legend(frameon=False, fontsize=5.5, ncol=2)
-    fig_cv.suptitle(
-        "Ref-normalized collapse vs separation — downsample", fontsize=9, y=1.02
-    )
-    fig_cv.tight_layout()
-    _blocks.append(fig_cv)
-
-    # Same idea with var_ratio / norm_ratio as alternate collapse axes
-    fig_alt, _axes_alt = plt.subplots(1, 2, figsize=(9.5, 3.6), sharey=True)
-    for _ax, _xcol, _xlab in zip(
-        _axes_alt,
-        ("var_ratio", "norm_ratio"),
-        ("var_ratio (man / ref)", "norm_ratio (‖row‖_man / ‖row‖_ref)"),
-    ):
-        for _model in _FOCUS:
-            _s = _j[_j["model"].eq(_model)].dropna(subset=[_xcol, "Leiden ARI"])
-            _ax.scatter(
-                _s[_xcol],
-                _s["Leiden ARI"],
-                s=16,
-                alpha=0.65,
-                c=MODEL_PALETTE[_model],
-                label=MODEL_DISPLAY_NAMES[_model],
-                edgecolors="white",
-                linewidths=0.15,
-            )
-        _ax.axvline(1.0, color="#888", ls="--", lw=0.8)
-        _ax.set_xlabel(_xlab, fontsize=6.5)
-        apply_metric_ylim(_ax)
-        apply_y_grid(_ax)
-        _ax.spines[["top", "right"]].set_visible(False)
-        _ax.set_title("Leiden vs " + _xcol, fontsize=8)
-    _axes_alt[0].set_ylabel("Leiden ARI", fontsize=7)
-    _axes_alt[0].legend(frameon=False, fontsize=5.5, ncol=2)
-    fig_alt.suptitle(
-        "Alternate ref-normalized collapse axes (focus models)", fontsize=9, y=1.02
-    )
-    fig_alt.tight_layout()
-    _blocks.append(fig_alt)
-
-    # --- 2. n_types: Local rises, Leiden stays high ---
-    _blocks.append(
-        mo.md(
-            "### n cell types vs Local / Leiden / DistCorr\n\n"
-            "If collapse-within + separate-between is right, **Local RNX** (and often "
-            "DistCorr) should track n_types for Geneformer, while **Leiden ARI** stays "
-            "high with a weaker type slope."
-        )
-    )
-    fig_hyp_nt, _axes_hyp_nt = plt.subplots(
-        3, 3, figsize=(10.5, 8.0), sharex=True, sharey="row"
-    )
-    for _ri, _ycol in enumerate(("Local RNX", "Leiden ARI", "DistCorr")):
-        for _ci, _model in enumerate(("geneformer", "pca", "scfoundation")):
-            _ax = _axes_hyp_nt[_ri, _ci]
-            _s = _j[_j["model"].eq(_model)].dropna(subset=["n_cell_types", _ycol])
-            _ax.scatter(
-                _s["n_cell_types"],
-                _s[_ycol],
-                s=18,
-                alpha=0.7,
-                c=MODEL_PALETTE[_model],
-                edgecolors="white",
-                linewidths=0.2,
-            )
-            if len(_s) >= 6:
-                _rho, _pv = stats.spearmanr(_s["n_cell_types"], _s[_ycol])
-                _rho, _pv = float(_rho), float(_pv)
-            else:
-                _rho, _pv = float("nan"), float("nan")
-            _star = "*" if pd.notna(_pv) and _pv < 0.05 else ""
-            if _ri == 0:
-                _ax.set_title(MODEL_DISPLAY_NAMES[_model], fontsize=8)
-            if _ci == 0:
-                _ax.set_ylabel(_ycol, fontsize=7)
-            if _ri == 2:
-                _ax.set_xlabel("n cell types", fontsize=7)
-            _ax.text(
-                0.96,
-                0.04,
-                f"ρ={_rho:.2f}{_star}",
-                transform=_ax.transAxes,
-                ha="right",
-                va="bottom",
-                fontsize=6,
-                bbox={"facecolor": "white", "alpha": 0.75, "edgecolor": "none"},
-            )
-            apply_metric_ylim(_ax)
-            apply_y_grid(_ax)
-            _ax.spines[["top", "right"]].set_visible(False)
-    fig_hyp_nt.suptitle(
-        "Downsample: structure vs n_types (* p<0.05) — Geneformer vs PCA / scFoundation",
-        fontsize=9,
-        y=1.01,
-    )
-    fig_hyp_nt.tight_layout()
-    _blocks.append(fig_hyp_nt)
-
-    # --- 3. ρ(metric, n_types) heatmap across models ---
-    _rho_rows = []
-    _p_rows = []
-    for _model in MODELS:
-        _md = MODEL_DISPLAY_NAMES[_model]
-        _s = _j[_j["model"].eq(_model)]
-        _row = {"model": _md}
-        _row_p = {"model": _md}
-        for _metric in _STRUCT:
-            _ss = _s[["n_cell_types", _metric]].dropna()
-            if len(_ss) >= 6:
-                _r, _pv = stats.spearmanr(_ss["n_cell_types"], _ss[_metric])
-                _row[_metric] = float(_r)
-                _row_p[_metric] = float(_pv)
-            else:
-                _row[_metric] = np.nan
-                _row_p[_metric] = np.nan
-        _rho_rows.append(_row)
-        _p_rows.append(_row_p)
-    _rho_nt = (
-        pd.DataFrame(_rho_rows)
-        .set_index("model")
-        .reindex([MODEL_DISPLAY_NAMES[_m] for _m in MODELS])
-        .reindex(columns=list(_STRUCT))
-        .round(2)
-    )
-    _p_nt = (
-        pd.DataFrame(_p_rows)
-        .set_index("model")
-        .reindex([MODEL_DISPLAY_NAMES[_m] for _m in MODELS])
-        .reindex(columns=list(_STRUCT))
-    )
-    _blocks.append(mo.md("### Spearman ρ(score, n_types) under downsample"))
-    _blocks.append(
-        corr_heatmap(
-            _rho_nt,
-            "ρ(structure, n_types) — models × metrics (downsample)",
-            vmin=-1,
-            vmax=1,
-            cmap="RdBu_r",
-            xtick_rot=20,
-            pvalues=_p_nt,
-        )
-    )
-
-    # --- 4. Geneformer: Local vs n_types colored by collapse ---
-    _blocks.append(
-        mo.md(
-            "### Geneformer: does Local track types *beyond* collapse?\n\n"
-            "Left: Local RNX vs n_types colored by `spread_ratio`. "
-            "Right: residual Local RNX after regressing out spread_ratio, vs n_types "
-            "(and vs residual Leiden)."
-        )
-    )
-    _gf = _j[_j["model"].eq("geneformer")].dropna(
-        subset=["n_cell_types", "Local RNX", "spread_ratio", "Leiden ARI"]
-    )
-    fig_gf, _axes_gf = plt.subplots(1, 3, figsize=(11.5, 3.6))
-    _sc = _axes_gf[0].scatter(
-        _gf["n_cell_types"],
-        _gf["Local RNX"],
-        c=_gf["spread_ratio"],
-        cmap="coolwarm",
-        s=28,
-        alpha=0.85,
-        edgecolors="white",
-        linewidths=0.2,
-        vmin=0.7,
-        vmax=1.3,
-    )
-    _cb = fig_gf.colorbar(_sc, ax=_axes_gf[0], fraction=0.046, pad=0.04)
-    _cb.set_label("spread_ratio", fontsize=6)
-    _cb.ax.tick_params(labelsize=5)
-    _r0 = float(stats.spearmanr(_gf["n_cell_types"], _gf["Local RNX"]).statistic)
-    _axes_gf[0].set_title(f"Local RNX vs n_types (ρ={_r0:.2f})", fontsize=8)
-    _axes_gf[0].set_xlabel("n cell types", fontsize=7)
-    _axes_gf[0].set_ylabel("Local RNX", fontsize=7)
-    apply_metric_ylim(_axes_gf[0])
-    apply_y_grid(_axes_gf[0])
-    _axes_gf[0].spines[["top", "right"]].set_visible(False)
-
-    # Residualize Local and Leiden on spread_ratio
-    _A = np.column_stack(
-        [np.ones(len(_gf)), _gf["spread_ratio"].to_numpy(float)]
-    )
-
-    def _resid(_y):
-        _b, *_ = np.linalg.lstsq(_A, _y, rcond=None)
-        return _y - _A @ _b
-
-    _r_local = _resid(_gf["Local RNX"].to_numpy(float))
-    _r_leiden = _resid(_gf["Leiden ARI"].to_numpy(float))
-    _r_types = _resid(_gf["n_cell_types"].to_numpy(float))
-    _axes_gf[1].scatter(
-        _gf["n_cell_types"],
-        _r_local,
-        s=22,
-        alpha=0.75,
-        c=MODEL_PALETTE["geneformer"],
-        edgecolors="white",
-        linewidths=0.2,
-    )
-    _r1 = float(stats.spearmanr(_gf["n_cell_types"], _r_local).statistic)
-    _axes_gf[1].axhline(0, color="#888", lw=0.8)
-    _axes_gf[1].set_title(f"Local ⊥ spread_ratio (ρ vs types={_r1:.2f})", fontsize=7.5)
-    _axes_gf[1].set_xlabel("n cell types", fontsize=7)
-    _axes_gf[1].set_ylabel("residual Local RNX", fontsize=7)
-    apply_y_grid(_axes_gf[1])
-    _axes_gf[1].spines[["top", "right"]].set_visible(False)
-
-    _axes_gf[2].scatter(
-        _r_types,
-        _r_local,
-        s=22,
-        alpha=0.75,
-        c=MODEL_PALETTE["geneformer"],
-        edgecolors="white",
-        linewidths=0.2,
-        label="Local",
-    )
-    _axes_gf[2].scatter(
-        _r_types,
-        _r_leiden,
-        s=22,
-        alpha=0.55,
-        c="#BAB0AC",
-        edgecolors="white",
-        linewidths=0.2,
-        label="Leiden",
-        marker="s",
-    )
-    _r2 = float(stats.spearmanr(_r_types, _r_local).statistic)
-    _r3 = float(stats.spearmanr(_r_types, _r_leiden).statistic)
-    _axes_gf[2].axhline(0, color="#888", lw=0.8)
-    _axes_gf[2].set_title(
-        f"Both ⊥ spread_ratio\nρ_Local={_r2:.2f}, ρ_Leiden={_r3:.2f}",
-        fontsize=7,
-    )
-    _axes_gf[2].set_xlabel("residual n_types", fontsize=7)
-    _axes_gf[2].set_ylabel("residual score", fontsize=7)
-    _axes_gf[2].legend(frameon=False, fontsize=6)
-    apply_y_grid(_axes_gf[2])
-    _axes_gf[2].spines[["top", "right"]].set_visible(False)
-    fig_gf.suptitle(
-        "Geneformer downsample — type association after removing cloud collapse",
-        fontsize=9,
-        y=1.02,
-    )
-    fig_gf.tight_layout()
-    _blocks.append(fig_gf)
-
-    # --- 5. Model medians: collapse vs type-sensitivity ---
-    _sum_rows = []
-    for _model in MODELS:
-        _s = _j[_j["model"].eq(_model)]
-        _md = MODEL_DISPLAY_NAMES[_model]
-        _ss_l = _s[["n_cell_types", "Local RNX"]].dropna()
-        _ss_lei = _s[["n_cell_types", "Leiden ARI"]].dropna()
-        _sum_rows.append(
-            {
-                "model": _md,
-                "median_spread_ratio": float(_s["spread_ratio"].median()),
-                "median_rel_disp": float(_s["rel_disp"].median()),
-                "median_Leiden": float(_s["Leiden ARI"].median()),
-                "median_Local": float(_s["Local RNX"].median()),
-                "ρ(Local, n_types)": (
-                    float(stats.spearmanr(_ss_l["n_cell_types"], _ss_l["Local RNX"]).statistic)
-                    if len(_ss_l) >= 6
-                    else np.nan
-                ),
-                "ρ(Leiden, n_types)": (
-                    float(
-                        stats.spearmanr(
-                            _ss_lei["n_cell_types"], _ss_lei["Leiden ARI"]
-                        ).statistic
-                    )
-                    if len(_ss_lei) >= 6
-                    else np.nan
-                ),
-            }
-        )
-    _summary = pd.DataFrame(_sum_rows).set_index("model").round(3)
-    _blocks.append(mo.md("### Summary — collapse + type sensitivity (downsample)"))
-    _blocks.append(_summary)
-
-    fig_sum, _ax_sum = plt.subplots(figsize=(6.8, 4.2))
-    for _model in MODELS:
-        _md = MODEL_DISPLAY_NAMES[_model]
-        _ax_sum.scatter(
-            _summary.loc[_md, "median_spread_ratio"],
-            _summary.loc[_md, "ρ(Local, n_types)"],
-            s=70,
-            c=MODEL_PALETTE[_model],
-            label=_md,
-            edgecolors="white",
-            zorder=3,
-        )
-        _ax_sum.annotate(
-            _md,
-            (
-                _summary.loc[_md, "median_spread_ratio"],
-                _summary.loc[_md, "ρ(Local, n_types)"],
-            ),
-            textcoords="offset points",
-            xytext=(4, 4),
-            fontsize=6.5,
-        )
-    _ax_sum.axvline(1.0, color="#888", ls="--", lw=0.8)
-    _ax_sum.axhline(0.0, color="#888", ls="--", lw=0.8)
-    _ax_sum.set_xlabel("median spread_ratio (man / within_ref)", fontsize=7)
-    _ax_sum.set_ylabel("ρ(Local RNX, n_types)", fontsize=7)
-    _ax_sum.set_title(
-        "More collapse (left) ↔ stronger Local↔n_types link?", fontsize=8
-    )
-    apply_y_grid(_ax_sum)
-    _ax_sum.spines[["top", "right"]].set_visible(False)
-    fig_sum.tight_layout()
-    _blocks.append(fig_sum)
-
-    # Callouts
-    _gf_row = _summary.loc[MODEL_DISPLAY_NAMES["geneformer"]]
-    _pca_row = _summary.loc[MODEL_DISPLAY_NAMES["pca"]]
-    _blocks.append(
-        mo.md(
-            f"""
-    ### Reading the hypothesis test
-
-    - **Collapse:** Geneformer median `spread_ratio` ≈ **{fmt(_gf_row['median_spread_ratio'])}**
-      vs PCA ≈ **{fmt(_pca_row['median_spread_ratio'])}** (values < 1 ⇒ man pairwise
-      cloud tighter than that model’s own reference, in within_ref units).
-    - **Separation kept:** Geneformer median Leiden ≈ **{fmt(_gf_row['median_Leiden'])}**
-      with ρ(Leiden, n_types) ≈ **{fmt(_gf_row['ρ(Leiden, n_types)'])}** — clusters still
-      agree with reference; type count is not what Leiden is riding.
-    - **Local tracks types:** Geneformer ρ(Local, n_types) ≈ **{fmt(_gf_row['ρ(Local, n_types)'])}**
-      vs PCA ≈ **{fmt(_pca_row['ρ(Local, n_types)'])}**. After removing `spread_ratio`,
-      residual Local vs n_types is ρ≈**{fmt(_r1)}** (and residual Local vs residual
-      types ρ≈**{fmt(_r2)}**), while residual Leiden vs residual types is ρ≈**{fmt(_r3)}**.
-    - **Interpretation:** if residual Local↔types stays strong while Leiden does not,
-      the n_types correlation is about **neighborhood granularity** under a collapsed
-      local geometry — not about failing to separate clusters.
-    """
-        )
-    )
-    mo.vstack(_blocks)
-    return
 
 
 @app.cell(hide_code=True)

@@ -166,9 +166,7 @@ def make_structure_null_row(
     """One wide null row: join keys + full permutation draws (float32 list)."""
     values = np.asarray(null_values, dtype=np.float32).ravel()
     if values.size != int(n_permutations):
-        raise ValueError(
-            f"null_values length {values.size} != n_permutations {n_permutations}"
-        )
+        raise ValueError(f"null_values length {values.size} != n_permutations {n_permutations}")
     return {
         "dataset_id": dataset_id,
         "model": model,

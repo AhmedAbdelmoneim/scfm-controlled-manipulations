@@ -23,9 +23,6 @@ from scfm_controlled_manipulations.evaluation.disk_cache import (
 )
 from scfm_controlled_manipulations.evaluation.intervention_job import evaluate_intervention
 from scfm_controlled_manipulations.evaluation.metrics_clustering import run_leiden_labels
-from scfm_controlled_manipulations.evaluation.reference_stats_shift import (
-    precompute_reference_stats_shift,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -50,11 +47,10 @@ class SharedEvalContext:
     ref_id: str
     dataset_id: str
     seed: int
-    k_values: list[int]
+    leiden_k: int
     distance_metrics: list[str]
     leiden_resolutions: list[float]
     cache_path: Path
-    stats_shift_pairwise_max_pairs: int | None
     distance_correlation_subsample_n: int | None
     structure_n_permutations: int
 
@@ -70,12 +66,10 @@ class SharedEvalPayload:
     ref_id: str
     dataset_id: str
     seed: int
-    k_values: list[int]
+    leiden_k: int
     distance_metrics: list[str]
     leiden_resolutions: list[float]
     cache_path: str
-    stats_shift_pairwise_cell_subsample_n: int
-    stats_shift_pairwise_max_pairs: int | None
     distance_correlation_subsample_n: int | None
     structure_n_permutations: int = 0
     min_cell_coverage: float = 1.0
@@ -98,7 +92,7 @@ def worker_bootstrap_fingerprint(
     dataset_id: str,
     model: str,
     seed: int,
-    k_values: list[int],
+    leiden_k: int,
     distance_metrics: list[str],
     leiden_resolutions: list[float],
     distance_correlation_subsample_n: int | None,
@@ -107,7 +101,7 @@ def worker_bootstrap_fingerprint(
         "dataset_id": dataset_id,
         "model": model,
         "seed": seed,
-        "k_values": k_values,
+        "leiden_k": leiden_k,
         "distance_metrics": distance_metrics,
         "leiden_resolutions": leiden_resolutions,
         "distance_correlation_subsample_n": distance_correlation_subsample_n,
@@ -143,23 +137,23 @@ def load_worker_bootstrap(path: Path) -> SharedEvalContext:
 def _warm_reference_leiden_cache(
     *,
     model_ctx: ModelEvaluateContext,
-    k_values: list[int],
+    leiden_k: int,
     distance_metrics: list[str],
     leiden_resolutions: list[float],
     seed: int,
 ) -> None:
     resolutions = sorted(set(float(r) for r in leiden_resolutions))
+    k = int(leiden_k)
     for metric in distance_metrics:
-        for k in k_values:
-            for resolution in resolutions:
-                run_leiden_labels(
-                    model_ctx.emb_ref,
-                    k=int(k),
-                    metric=metric,
-                    resolution=resolution,
-                    seed=seed,
-                    leiden_cache=model_ctx.leiden_cache,
-                )
+        for resolution in resolutions:
+            run_leiden_labels(
+                model_ctx.emb_ref,
+                k=k,
+                metric=metric,
+                resolution=resolution,
+                seed=seed,
+                leiden_cache=model_ctx.leiden_cache,
+            )
 
 
 def build_shared_context(
@@ -171,12 +165,10 @@ def build_shared_context(
     ref_id: str,
     dataset_id: str,
     seed: int,
-    k_values: list[int],
+    leiden_k: int,
     distance_metrics: list[str],
     leiden_resolutions: list[float],
     cache_path: Path,
-    stats_shift_pairwise_cell_subsample_n: int,
-    stats_shift_pairwise_max_pairs: int | None,
     distance_correlation_subsample_n: int | None,
     structure_n_permutations: int = 0,
     min_cell_coverage: float = 1.0,
@@ -194,17 +186,10 @@ def build_shared_context(
     apply_thread_limits(threads_per_process=1)
     _warm_reference_leiden_cache(
         model_ctx=model_ctx,
-        k_values=k_values,
+        leiden_k=leiden_k,
         distance_metrics=distance_metrics,
         leiden_resolutions=leiden_resolutions,
         seed=seed,
-    )
-    model_ctx.ref_stats_cache = precompute_reference_stats_shift(
-        model_ctx,
-        dataset_ctx,
-        seed=seed,
-        pairwise_cell_subsample_n=stats_shift_pairwise_cell_subsample_n,
-        pairwise_max_pairs=stats_shift_pairwise_max_pairs,
     )
 
     return SharedEvalContext(
@@ -216,11 +201,10 @@ def build_shared_context(
         ref_id=ref_id,
         dataset_id=dataset_id,
         seed=seed,
-        k_values=k_values,
+        leiden_k=leiden_k,
         distance_metrics=distance_metrics,
         leiden_resolutions=leiden_resolutions,
         cache_path=cache_path,
-        stats_shift_pairwise_max_pairs=stats_shift_pairwise_max_pairs,
         distance_correlation_subsample_n=distance_correlation_subsample_n,
         structure_n_permutations=structure_n_permutations,
     )
@@ -250,12 +234,10 @@ def worker_initializer_spawn(payload: SharedEvalPayload) -> None:
         ref_id=payload.ref_id,
         dataset_id=payload.dataset_id,
         seed=payload.seed,
-        k_values=payload.k_values,
+        leiden_k=payload.leiden_k,
         distance_metrics=payload.distance_metrics,
         leiden_resolutions=payload.leiden_resolutions,
         cache_path=Path(payload.cache_path),
-        stats_shift_pairwise_cell_subsample_n=payload.stats_shift_pairwise_cell_subsample_n,
-        stats_shift_pairwise_max_pairs=payload.stats_shift_pairwise_max_pairs,
         distance_correlation_subsample_n=payload.distance_correlation_subsample_n,
         structure_n_permutations=payload.structure_n_permutations,
         min_cell_coverage=payload.min_cell_coverage,
@@ -280,11 +262,10 @@ def run_intervention_task(task: InterventionTask) -> tuple[list[pd.DataFrame], l
         model=ctx.model,
         dataset_id=ctx.dataset_id,
         seed=ctx.seed,
-        k_values=ctx.k_values,
+        leiden_k=ctx.leiden_k,
         distance_metrics=ctx.distance_metrics,
         leiden_resolutions=ctx.leiden_resolutions,
         cache_path=ctx.cache_path,
-        stats_shift_pairwise_max_pairs=ctx.stats_shift_pairwise_max_pairs,
         distance_correlation_subsample_n=ctx.distance_correlation_subsample_n,
         structure_n_permutations=ctx.structure_n_permutations,
     )

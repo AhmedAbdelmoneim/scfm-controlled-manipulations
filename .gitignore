@@ -5,6 +5,7 @@
 !/data/dashboard_bundles/
 !/data/dashboard_bundles/**/
 !/data/dashboard_bundles/**
+!/data/test-datasets.csv
 # Mac OS-specific storage files
 .DS_Store
 

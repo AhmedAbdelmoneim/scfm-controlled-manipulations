@@ -44,7 +44,8 @@ def _(mo):
 @app.cell
 def _():
     import warnings
-    from pathlib import Path
+    import os
+from pathlib import Path
 
     import marimo as mo
     import matplotlib.pyplot as plt
@@ -74,10 +75,23 @@ def _():
     REPO_ROOT = _repo_root()
     CURATED_DATASETS_PATH = REPO_ROOT / "data" / "test-datasets.csv"
     DEFAULT_CONFIG_PATH = REPO_ROOT / "configs" / "default.yaml"
-    VAULT_ROOT = Path("/vault/amoneim/scfm-controlled-manipulations")
-    ANALYSIS_ROOT = VAULT_ROOT / "6.2-analysis"
-    MAN_EMB_ROOT = VAULT_ROOT / "5.2-manipulation-embeddings"
-    UMAP_COORDS_ROOT = VAULT_ROOT / "6-analysis"
+    VAULT_ROOT = Path(
+        os.environ.get(
+            "SCFM_VAULT_ROOT",
+            "/vault/amoneim/scfm-controlled-manipulations",
+        )
+    )
+    ANALYSIS_ROOT = Path(
+        os.environ.get("SCFM_ANALYSIS_ROOT", str(VAULT_ROOT / "6.2-analysis"))
+    )
+    MAN_EMB_ROOT = Path(
+        os.environ.get(
+            "SCFM_MAN_EMB_ROOT", str(VAULT_ROOT / "5.2-manipulation-embeddings")
+        )
+    )
+    UMAP_COORDS_ROOT = Path(
+        os.environ.get("SCFM_UMAP_ROOT", str(VAULT_ROOT / "6-analysis"))
+    )
     FIGURE_RNX_DIR = REPO_ROOT / "figures" / "rnx-indepth"
     FIGURE_RNX_PUB_WIDTH_MM = 115.0  # 11.5 cm — three horizontal panels
     FIGURE_RNX_PUB_HEIGHT_MM = 45.0  # 4.5 cm incl. bottom legend

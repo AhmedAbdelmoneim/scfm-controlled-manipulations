@@ -14,10 +14,6 @@ from scfm_controlled_manipulations.evaluation.context import (
     load_intervention_bundle,
 )
 from scfm_controlled_manipulations.evaluation.metrics_clustering import compute_clustering_metrics
-from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-    compute_embedding_shift,
-    compute_embedding_stats,
-)
 from scfm_controlled_manipulations.evaluation.metrics_structure import compute_structure_metrics
 
 logger = logging.getLogger(__name__)
@@ -36,11 +32,10 @@ def evaluate_intervention(
     model: str,
     dataset_id: str,
     seed: int,
-    k_values: list[int],
+    leiden_k: int,
     distance_metrics: list[str],
     leiden_resolutions: list[float],
     cache_path: Path,
-    stats_shift_pairwise_max_pairs: int | None = None,
     distance_correlation_subsample_n: int | None = None,
     structure_n_permutations: int = 0,
 ) -> tuple[list[pd.DataFrame], list[pd.DataFrame]]:
@@ -80,50 +75,6 @@ def evaluate_intervention(
 
     metric_frames: list[pd.DataFrame] = []
     null_frames: list[pd.DataFrame] = []
-    ref_stats_cache = model_ctx.ref_stats_cache if bundle.uses_full_reference else None
-
-    t0 = time.perf_counter()
-    metric_frames.append(
-        compute_embedding_stats(
-            bundle=bundle,
-            dataset_id=dataset_id,
-            model=model,
-            intervention_id=iid,
-            intervention_name=name,
-            seed=seed,
-            ref_cache=ref_stats_cache,
-        )
-    )
-    logger.info(
-        "  [%d/%d] %s — embedding_stats done (%.1fs)",
-        int_index,
-        n_planned,
-        iid,
-        time.perf_counter() - t0,
-    )
-
-    t0 = time.perf_counter()
-    metric_frames.append(
-        compute_embedding_shift(
-            bundle=bundle,
-            dataset_id=dataset_id,
-            model=model,
-            intervention_id=iid,
-            intervention_name=name,
-            seed=seed,
-            ref_cache=ref_stats_cache,
-            pairwise_max_pairs=stats_shift_pairwise_max_pairs,
-            distance_correlation_subsample_n=distance_correlation_subsample_n,
-            distance_metrics=distance_metrics,
-        )
-    )
-    logger.info(
-        "  [%d/%d] %s — embedding_shift done (%.1fs)",
-        int_index,
-        n_planned,
-        iid,
-        time.perf_counter() - t0,
-    )
 
     t0 = time.perf_counter()
     structure_metrics, structure_nulls = compute_structure_metrics(
@@ -156,7 +107,7 @@ def evaluate_intervention(
         intervention_name=name,
         seed=seed,
         distance_metrics=distance_metrics,
-        k_values=k_values,
+        leiden_k=leiden_k,
         leiden_resolutions=leiden_resolutions,
         cache_dir=cache_path,
         leiden_cache=model_ctx.leiden_cache,

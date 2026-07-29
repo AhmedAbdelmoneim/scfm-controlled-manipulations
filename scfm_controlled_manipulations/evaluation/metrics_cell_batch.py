@@ -42,7 +42,7 @@ _METRIC_TYPE_TO_CATEGORY = {
 def _default_bio_conservation() -> BioConservation:
     return BioConservation(
         isolated_labels=True,
-        nmi_ari_cluster_labels_kmeans=True,
+        nmi_ari_cluster_labels_kmeans=False,
         nmi_ari_cluster_labels_leiden=True,
         silhouette_label=True,
         clisi_knn=True,
@@ -65,7 +65,7 @@ def _default_batch_correction() -> BatchCorrection:
         ilisi_knn=True,
         kbet_per_label=True,
         graph_connectivity=True,
-        pcr_comparison=True,
+        pcr_comparison=False,
     )
 
 

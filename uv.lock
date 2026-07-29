@@ -2049,7 +2049,6 @@ dependencies = [
     { name = "ruff" },
     { name = "scanpy" },
     { name = "scib-metrics" },
-    { name = "scikit-dimension" },
     { name = "scikit-learn" },
     { name = "scikit-misc" },
     { name = "viscore" },
@@ -2076,7 +2075,6 @@ requires-dist = [
     { name = "ruff" },
     { name = "scanpy" },
     { name = "scib-metrics" },
-    { name = "scikit-dimension", specifier = ">=0.3.4" },
     { name = "scikit-learn" },
     { name = "scikit-misc", specifier = ">=0.5.2" },
     { name = "viscore", git = "https://github.com/saeyslab/ViScore.git" },
@@ -2107,21 +2105,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/64/9f/88035070c491f611e7fdf554f7d917b048e5a2ec081c03fef5906ff8bea3/scib_metrics-0.5.9.tar.gz", hash = "sha256:60458403fac9b09b1f678d19b1663df118867d9d8a28bf31f657b604811f2591", size = 435869, upload-time = "2026-02-26T08:12:08.3Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/09/58/acb9d7402d5a58867e2f17ef81cb4b95fc7602aba53235a6918882f5e718/scib_metrics-0.5.9-py3-none-any.whl", hash = "sha256:46f9cc64295efa3ea9e505e29804a2ae319601eb4b6248eefd66217a1dccca49", size = 39244, upload-time = "2026-02-26T08:12:06.791Z" },
-]
-
-[[package]]
-name = "scikit-dimension"
-version = "0.3.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numba" },
-    { name = "numpy" },
-    { name = "scikit-learn" },
-    { name = "scipy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/51/4f/b6afc9fd5d9571e46b0d99bae2cdca5f05dab95f2cc5a87e32063f9b306b/scikit-dimension-0.3.4.tar.gz", hash = "sha256:cd9f52e698cad7abfca8127e5d24e30afa7ef8a7b38bcbd5ca117035af60cc64", size = 9174261, upload-time = "2024-03-11T18:23:22.469Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ad/2e/8168da51fb50b44909a9f13d9bf831ca8256dd2f36d105db51873b273e2f/scikit_dimension-0.3.4-py3-none-any.whl", hash = "sha256:dd60cb7c7f922934a5a6653b05d20f51046efc434c6872b03b5025915e3eb7c5", size = 66385, upload-time = "2024-03-11T18:23:09.761Z" },
 ]
 
 [[package]]

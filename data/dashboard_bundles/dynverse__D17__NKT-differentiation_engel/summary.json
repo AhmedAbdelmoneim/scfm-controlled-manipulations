@@ -1,8 +1,0 @@
-{
-  "dataset_id": "dynverse__D17__NKT-differentiation_engel",
-  "n_cells": 197,
-  "n_genes": 5029,
-  "n_cell_types": 4,
-  "n_batches": 0,
-  "cell_type_column": "cell_type"
-}

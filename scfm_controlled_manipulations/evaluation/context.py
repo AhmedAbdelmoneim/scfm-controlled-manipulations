@@ -4,12 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import logging
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from scfm_controlled_manipulations.evaluation.reference_stats_shift import (
-        ReferenceStatsShiftCache,
-    )
 from pathlib import Path
 
 import numpy as np
@@ -44,7 +38,6 @@ class ModelEvaluateContext:
     emb_ref: np.ndarray
     reference_obs: pd.Index | None = None
     leiden_cache: LeidenCache = field(default_factory=LeidenCache)
-    ref_stats_cache: ReferenceStatsShiftCache | None = None
 
     def effective_reference_obs(self, dataset_ctx: DatasetEvaluateContext) -> pd.Index:
         if self.reference_obs is not None:

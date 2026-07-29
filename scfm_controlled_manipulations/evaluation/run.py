@@ -46,7 +46,7 @@ from scfm_controlled_manipulations.sweep_config import (
 logger = logging.getLogger(__name__)
 
 DEFAULT_EVALUATION: dict[str, Any] = {
-    "k_values": [5, 15, 50],
+    "leiden_k": 15,
     "distance_metrics": ["euclidean"],
     "leiden_resolutions": [0.25, 0.5, 1.0, 2.0],
     "cell_type_col": "cell_type",
@@ -55,8 +55,6 @@ DEFAULT_EVALUATION: dict[str, Any] = {
     "evaluation_workers": 1,
     "evaluation_setup_threads": 1,
     "evaluation_worker_threads": 1,
-    "stats_shift_pairwise_cell_subsample_n": 500,
-    "stats_shift_pairwise_max_pairs": 10_000,
     "scib_benchmark_n_jobs": 1,
     "scib_enable_bio": True,
     "scib_enable_batch": True,
@@ -95,7 +93,10 @@ def _require_positive_float_list(values: Any, *, key: str) -> list[float]:
 def validate_evaluation_config(ev: dict[str, Any]) -> dict[str, Any]:
     """Validate and normalize evaluation config values once at run start."""
     validated = dict(ev)
-    validated["k_values"] = _require_positive_int_list(validated["k_values"], key="k_values")
+    leiden_k = int(validated.get("leiden_k", 15))
+    if leiden_k <= 0:
+        raise ValueError("evaluation.leiden_k must be a positive integer")
+    validated["leiden_k"] = leiden_k
     validated["leiden_resolutions"] = _require_positive_float_list(
         validated["leiden_resolutions"], key="leiden_resolutions"
     )
@@ -111,18 +112,6 @@ def validate_evaluation_config(ev: dict[str, Any]) -> dict[str, Any]:
     validated["evaluation_worker_threads"] = max(
         1, int(validated.get("evaluation_worker_threads", 1))
     )
-
-    validated["stats_shift_pairwise_cell_subsample_n"] = int(
-        validated["stats_shift_pairwise_cell_subsample_n"]
-    )
-    if validated["stats_shift_pairwise_cell_subsample_n"] <= 0:
-        raise ValueError("evaluation.stats_shift_pairwise_cell_subsample_n must be > 0")
-    pairwise_max = validated.get("stats_shift_pairwise_max_pairs")
-    if pairwise_max is not None:
-        pairwise_max = int(pairwise_max)
-        if pairwise_max <= 0:
-            raise ValueError("evaluation.stats_shift_pairwise_max_pairs must be > 0 or null")
-    validated["stats_shift_pairwise_max_pairs"] = pairwise_max
 
     validated["scib_benchmark_n_jobs"] = max(1, int(validated.get("scib_benchmark_n_jobs", 1)))
     validated["scib_enable_bio"] = bool(validated.get("scib_enable_bio", True))
@@ -149,8 +138,7 @@ def validate_evaluation_config(ev: dict[str, Any]) -> dict[str, Any]:
     if max_missing_cells < 0:
         raise ValueError("evaluation.max_missing_reference_cells must be >= 0")
     validated["max_missing_reference_cells"] = max_missing_cells
-    # null => all cells for structure metrics + global_distance_correlation.
-    # Do not inherit stats_shift_pairwise_cell_subsample_n (that is a separate budget).
+    # null => all cells for structure metrics.
     dist_corr_sub = validated.get("distance_correlation_subsample_n")
     if dist_corr_sub is None:
         validated["distance_correlation_subsample_n"] = None
@@ -278,20 +266,11 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
     evaluation_dir(results_dir).mkdir(parents=True, exist_ok=True)
 
     models = list(cfg["models"])
-    k_values = [int(k) for k in ev["k_values"]]
+    leiden_k = int(ev["leiden_k"])
     distance_metrics = list(ev["distance_metrics"])
     leiden_resolutions = [float(x) for x in ev["leiden_resolutions"]]
-    stats_shift_pairwise_cell_subsample_n = int(
-        ev.get("stats_shift_pairwise_cell_subsample_n", 500)
-    )
-    pairwise_max_raw = ev.get("stats_shift_pairwise_max_pairs")
-    stats_shift_pairwise_max_pairs = (
-        int(pairwise_max_raw) if pairwise_max_raw is not None else None
-    )
     _dist_corr_raw = ev.get("distance_correlation_subsample_n")
-    distance_correlation_subsample_n = (
-        None if _dist_corr_raw is None else int(_dist_corr_raw)
-    )
+    distance_correlation_subsample_n = None if _dist_corr_raw is None else int(_dist_corr_raw)
     structure_n_permutations = int(ev["structure_n_permutations"])
     min_cell_coverage = float(ev["reference_min_cell_coverage"])
     max_missing_cells = int(ev["max_missing_reference_cells"])
@@ -320,10 +299,10 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
     mp_method = mp.get_context("spawn").get_start_method()
     logger.info(
         "Plan: models=%d interventions_with_embeddings=%d "
-        "(k=%s metrics=%s leiden_res=%s cache=%s workers=%d mp=%s)",
+        "(leiden_k=%d metrics=%s leiden_res=%s cache=%s workers=%d mp=%s)",
         len(models),
         total_jobs,
-        k_values,
+        leiden_k,
         distance_metrics,
         leiden_resolutions,
         cache_path,
@@ -409,22 +388,19 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                 ref_id=ref_id,
                 dataset_id=dataset_id,
                 seed=seed,
-                k_values=k_values,
+                leiden_k=leiden_k,
                 distance_metrics=distance_metrics,
                 leiden_resolutions=leiden_resolutions,
                 cache_path=cache_path,
-                stats_shift_pairwise_cell_subsample_n=stats_shift_pairwise_cell_subsample_n,
-                stats_shift_pairwise_max_pairs=stats_shift_pairwise_max_pairs,
                 distance_correlation_subsample_n=distance_correlation_subsample_n,
                 structure_n_permutations=structure_n_permutations,
                 min_cell_coverage=min_cell_coverage,
                 max_missing_cells=max_missing_cells,
             )
             logger.info(
-                "Reference context ready (%.1fs; Leiden cache=%d; stats cache=%s)",
+                "Reference context ready (%.1fs; Leiden cache=%d)",
                 time.perf_counter() - t0,
                 len(shared.model_ctx.leiden_cache),
-                shared.model_ctx.ref_stats_cache is not None,
             )
 
             pool_workers = min(evaluation_workers, n_planned)
@@ -434,7 +410,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                     dataset_id=dataset_id,
                     model=model,
                     seed=seed,
-                    k_values=k_values,
+                    leiden_k=leiden_k,
                     distance_metrics=distance_metrics,
                     leiden_resolutions=leiden_resolutions,
                     distance_correlation_subsample_n=distance_correlation_subsample_n,
@@ -482,12 +458,10 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                     ref_id=ref_id,
                     dataset_id=dataset_id,
                     seed=seed,
-                    k_values=k_values,
+                    leiden_k=leiden_k,
                     distance_metrics=distance_metrics,
                     leiden_resolutions=leiden_resolutions,
                     cache_path=str(cache_path),
-                    stats_shift_pairwise_cell_subsample_n=stats_shift_pairwise_cell_subsample_n,
-                    stats_shift_pairwise_max_pairs=stats_shift_pairwise_max_pairs,
                     distance_correlation_subsample_n=distance_correlation_subsample_n,
                     structure_n_permutations=structure_n_permutations,
                     min_cell_coverage=min_cell_coverage,

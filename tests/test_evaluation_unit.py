@@ -28,10 +28,10 @@ class PathLayoutTest(unittest.TestCase):
             ref_emb,
             Path("/data/embeddings/geneformer/geneformer_reference.h5ad"),
         )
-        man = manipulation_path("/data/results", "gene_shuffle_d9d8843bc9e3")
+        man = manipulation_path("/data/results", "downsample_d9d8843bc9e3")
         self.assertEqual(
             man,
-            Path("/data/results/manipulations/gene_shuffle_d9d8843bc9e3.h5ad"),
+            Path("/data/results/manipulations/downsample_d9d8843bc9e3.h5ad"),
         )
         self.assertEqual(
             manipulations_dir("/data/results", "/data/manipulations"),
@@ -39,12 +39,12 @@ class PathLayoutTest(unittest.TestCase):
         )
         custom_man = manipulation_path(
             "/data/results",
-            "gene_shuffle_d9d8843bc9e3",
+            "downsample_d9d8843bc9e3",
             "/data/manipulations",
         )
         self.assertEqual(
             custom_man,
-            Path("/data/manipulations/gene_shuffle_d9d8843bc9e3.h5ad"),
+            Path("/data/manipulations/downsample_d9d8843bc9e3.h5ad"),
         )
 
     def test_run_evaluate_skips_model_with_missing_reference_embedding(self) -> None:
@@ -470,13 +470,6 @@ class StructureMetricsTest(unittest.TestCase):
         self.assertIn("rnx", payload)
         self.assertGreater(len(payload["rnx"]), 0)
 
-        twonn = df[
-            (df["space"] == "embedding")
-            & (df["metric_name"] == "intrinsic_dim_twonn")
-            & (df["side"] == "ref")
-        ]
-        self.assertTrue(np.isfinite(float(twonn.iloc[0]["value_mean"])))
-
     def test_null_subsample_uses_all_cells(self) -> None:
         import json
 
@@ -580,7 +573,7 @@ class ClusteringMetricsNullTest(unittest.TestCase):
             intervention_name="clusters",
             seed=0,
             distance_metrics=["euclidean"],
-            k_values=[10],
+            leiden_k=10,
             leiden_resolutions=[0.5],
             structure_n_permutations=n_perms,
         )
@@ -613,7 +606,7 @@ class ClusteringMetricsNullTest(unittest.TestCase):
             intervention_name="identity",
             seed=0,
             distance_metrics=["euclidean"],
-            k_values=[5],
+            leiden_k=5,
             leiden_resolutions=[1.0],
             structure_n_permutations=0,
         )
@@ -729,212 +722,6 @@ class DistributionSummaryTest(unittest.TestCase):
         scalar = scalar_summary(3.5)
         self.assertAlmostEqual(scalar.mean, 3.5, places=6)
         self.assertTrue(np.isnan(scalar.q25))
-
-
-class StatsShiftMetricsTest(unittest.TestCase):
-    def _toy_bundle(self):
-        from scfm_controlled_manipulations.evaluation.data import AlignedBundle
-
-        ref = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
-        man = ref + np.array([1.0, 0.0], dtype=np.float32)
-        return AlignedBundle(
-            emb_ref=ref.copy(),
-            emb_man=man.copy(),
-            obs=pd.DataFrame(index=["a", "b", "c"]),
-        )
-
-    def test_paired_shift_and_pairwise_cosine_metrics(self) -> None:
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            compute_embedding_shift,
-        )
-
-        bundle = self._toy_bundle()
-        df = compute_embedding_shift(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            ref_cache=None,
-            pairwise_max_pairs=None,
-        )
-        paired = df[
-            (df["metric_name"] == "paired_cell_l2_norm") & (df["space"] == "embedding")
-        ].iloc[0]
-        self.assertAlmostEqual(paired["value_mean"], 1.0, places=5)
-        cos_row = df[
-            (df["metric_name"] == "shift_pairwise_cosine") & (df["space"] == "embedding")
-        ].iloc[0]
-        self.assertAlmostEqual(cos_row["value_mean"], 1.0, places=5)
-        self.assertNotIn("shift_dot_with_mean", df["metric_name"].values)
-
-    def test_col_variance_distribution(self) -> None:
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            compute_embedding_stats,
-        )
-
-        bundle = self._toy_bundle()
-        df = compute_embedding_stats(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-        )
-        col_ref = df[
-            (df["metric_name"] == "col_variance_ref") & (df["space"] == "embedding")
-        ].iloc[0]
-        self.assertIn("value_q25", col_ref.index)
-        self.assertFalse(np.isnan(col_ref["value_mean"]))
-
-    def test_col_mean_distribution(self) -> None:
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            _col_means_dense,
-            compute_embedding_stats,
-        )
-
-        bundle = self._toy_bundle()
-        expected_means = _col_means_dense(bundle.emb_ref)
-        df = compute_embedding_stats(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-        )
-        col_ref = df[(df["metric_name"] == "col_mean_ref") & (df["space"] == "embedding")].iloc[0]
-        self.assertAlmostEqual(col_ref["value_mean"], float(np.mean(expected_means)), places=5)
-        self.assertFalse(np.isnan(col_ref["value_mean"]))
-
-    def test_reference_cache_idempotent(self) -> None:
-        from scfm_controlled_manipulations.evaluation.context import (
-            DatasetEvaluateContext,
-            ModelEvaluateContext,
-        )
-        from scfm_controlled_manipulations.evaluation.data import AlignedBundle
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            compute_embedding_shift,
-            compute_embedding_stats,
-        )
-        from scfm_controlled_manipulations.evaluation.reference_stats_shift import (
-            precompute_reference_stats_shift,
-        )
-
-        bundle = self._toy_bundle()
-        dataset_ctx = DatasetEvaluateContext(
-            obs=bundle.obs,
-            n_cells=3,
-        )
-        model_ctx = ModelEvaluateContext(emb_ref=bundle.emb_ref)
-        model_ctx.ref_stats_cache = precompute_reference_stats_shift(
-            model_ctx,
-            dataset_ctx,
-            seed=0,
-            pairwise_cell_subsample_n=3,
-            pairwise_max_pairs=None,
-        )
-
-        man2 = bundle.emb_man + np.array([0.0, 1.0], dtype=np.float32)
-        bundle2 = AlignedBundle(
-            emb_ref=bundle.emb_ref,
-            emb_man=man2,
-            obs=bundle.obs,
-        )
-
-        df1 = compute_embedding_stats(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            ref_cache=model_ctx.ref_stats_cache,
-        )
-        df2 = compute_embedding_stats(
-            bundle=bundle2,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i2",
-            intervention_name="n",
-            seed=0,
-            ref_cache=model_ctx.ref_stats_cache,
-        )
-        ref1 = df1[df1["metric_name"] == "mean_row_l2_norm_ref"]
-        ref2 = df2[df2["metric_name"] == "mean_row_l2_norm_ref"]
-        pd.testing.assert_frame_equal(
-            ref1.drop(columns=["intervention_id"]),
-            ref2.drop(columns=["intervention_id"]),
-        )
-
-        sh1 = compute_embedding_shift(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            ref_cache=model_ctx.ref_stats_cache,
-        )
-        sh2 = compute_embedding_shift(
-            bundle=bundle2,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i2",
-            intervention_name="n",
-            seed=0,
-            ref_cache=model_ctx.ref_stats_cache,
-        )
-        w1 = sh1[sh1["metric_name"] == "within_ref_pairwise_l2"]["value_mean"].values
-        w2 = sh2[sh2["metric_name"] == "within_ref_pairwise_l2"]["value_mean"].values
-        np.testing.assert_allclose(w1, w2)
-
-    def test_global_distance_correlation(self) -> None:
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            compute_embedding_shift,
-            global_distance_correlation,
-        )
-
-        ref = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]], dtype=np.float64)
-        man = ref.copy()
-        self.assertAlmostEqual(
-            global_distance_correlation(ref, man, metric="euclidean"), 1.0, places=5
-        )
-        warped = man.copy()
-        warped[0] += np.array([2.0, 0.0], dtype=np.float64)
-        self.assertLess(global_distance_correlation(ref, warped, metric="euclidean"), 1.0)
-
-        bundle = self._toy_bundle()
-        df = compute_embedding_shift(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            distance_correlation_subsample_n=3,
-            distance_metrics=["euclidean"],
-        )
-        dist_rows = df[df["metric_name"] == "global_distance_correlation"]
-        self.assertEqual(len(dist_rows), 1)
-        self.assertEqual(dist_rows.iloc[0]["space"], "embedding")
-        self.assertTrue(np.isfinite(dist_rows.iloc[0]["value_mean"]))
-
-        df_all = compute_embedding_shift(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            distance_correlation_subsample_n=None,
-            distance_metrics=["euclidean"],
-        )
-        all_rows = df_all[df_all["metric_name"] == "global_distance_correlation"]
-        self.assertEqual(len(all_rows), 1)
-        self.assertTrue(np.isfinite(all_rows.iloc[0]["value_mean"]))
 
 
 class RunEvaluateScibTest(unittest.TestCase):
@@ -1241,12 +1028,12 @@ class EvaluationConfigValidationTest(unittest.TestCase):
             {
                 "evaluation": {
                     "distance_correlation_subsample_n": None,
-                    "stats_shift_pairwise_cell_subsample_n": 500,
+                    "leiden_k": 20,
                 }
             }
         )
         self.assertIsNone(validated["distance_correlation_subsample_n"])
-        self.assertEqual(validated["stats_shift_pairwise_cell_subsample_n"], 500)
+        self.assertEqual(validated["leiden_k"], 20)
 
     def test_explicit_distance_correlation_subsample_preserved(self) -> None:
         from scfm_controlled_manipulations.evaluation.run import merge_evaluation_config

@@ -20,7 +20,6 @@ MANIPULATION_LABELS: dict[str, str] = {
     "gene_dropout": "Gene dropout",
     "poisson_resampling": "Poisson resampling",
     "local_smoothing": "Local smoothing",
-    "gene_shuffle": "Gene shuffle",
 }
 
 PARAM_AXIS_LABELS: dict[str, str] = {
@@ -28,7 +27,6 @@ PARAM_AXIS_LABELS: dict[str, str] = {
     "gene_dropout": "Dropout rate",
     "poisson_resampling": "Iterations",
     "local_smoothing": "k",
-    "gene_shuffle": "Variant",
 }
 
 PARAM_KEY_LABELS: dict[str, str] = {
@@ -36,7 +34,6 @@ PARAM_KEY_LABELS: dict[str, str] = {
     "dropout_rate": "Dropout rate",
     "iterations": "Iterations",
     "k": "k",
-    "variant": "Variant",
 }
 
 RNX_HTML = "R<sub>NX</sub>"
