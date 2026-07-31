@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scfm_controlled_manipulations.compute_env import apply_thread_limits
+from scfm_controlled_manipulations.common.compute_env import apply_thread_limits
 
 apply_thread_limits(threads_per_process=1)
 
@@ -13,11 +13,17 @@ from typing import Any
 
 import pandas as pd
 
+from scfm_controlled_manipulations.common.io import (
+    embedding_path,
+    evaluation_dir,
+    evaluation_scib_metrics_csv_path,
+    manipulations_dir,
+)
 from scfm_controlled_manipulations.evaluation.data import (
     _as_dense_embedding,
     read_h5ad_for_eval,
 )
-from scfm_controlled_manipulations.evaluation.metrics_cell_batch import (
+from scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch import (
     compute_cell_batch_reference_rows,
     log_cell_batch_obs_columns,
 )
@@ -26,17 +32,7 @@ from scfm_controlled_manipulations.evaluation.run import (
     _optional_obs_column,
     merge_evaluation_config,
 )
-from scfm_controlled_manipulations.io import (
-    embedding_path,
-    evaluation_dir,
-    evaluation_scib_metrics_csv_path,
-    manipulations_dir,
-)
-from scfm_controlled_manipulations.obs_columns import (
-    resolve_batch_column,
-    resolve_cell_type_column_for_dataset,
-)
-from scfm_controlled_manipulations.sweep_config import reference_intervention_id
+from scfm_controlled_manipulations.interventions.sweep import reference_intervention_id
 
 logger = logging.getLogger(__name__)
 
@@ -92,33 +88,22 @@ def run_evaluate_scib(cfg: dict[str, Any]) -> None:
         ad_emb_ref = read_h5ad_for_eval(emb_path)
         obs_df = ad_emb_ref.obs.copy()
         obs_cols = obs_df.columns
-        cell_type_col = resolve_cell_type_column_for_dataset(
-            obs_cols,
-            cell_type_col_config,
-            dataset_id=dataset_id,
-        )
-        batch_col = resolve_batch_column(obs_cols, batch_col_config)
-        if cell_type_col_config and cell_type_col != cell_type_col_config:
-            logger.info(
-                "Resolved cell_type_col %r -> %r in %s embedding obs",
-                cell_type_col_config,
+        cell_type_col = cell_type_col_config
+        batch_col = batch_col_config
+        if cell_type_col is not None and cell_type_col not in obs_cols:
+            logger.warning(
+                "cell_type_col %r not found in %s embedding obs; scib bio/batch metrics skipped",
                 cell_type_col,
                 model,
             )
-        elif cell_type_col_config and cell_type_col is None:
+            cell_type_col = None
+        if batch_col is not None and batch_col not in obs_cols:
             logger.warning(
-                "cell_type_col %r not found in %s embedding obs (tried aliases); "
-                "scib bio/batch metrics skipped",
-                cell_type_col_config,
-                model,
-            )
-        if batch_col_config and batch_col != batch_col_config:
-            logger.info(
-                "Resolved batch_col %r -> %r in %s embedding obs",
-                batch_col_config,
+                "batch_col %r not found in %s embedding obs",
                 batch_col,
                 model,
             )
+            batch_col = None
         logger.info(
             "Model %s reference embedding loaded: n_cells=%d columns=%d",
             model,
@@ -131,15 +116,7 @@ def run_evaluate_scib(cfg: dict[str, Any]) -> None:
             batch_col=batch_col,
         )
         emb_ref = _as_dense_embedding(ad_emb_ref.X)
-        coverage_extra = {
-            "n_cells_total": int(ad_emb_ref.n_obs),
-            "n_cells_used": int(ad_emb_ref.n_obs),
-            "cell_coverage": 1.0,
-            "missing_in_embedding": 0,
-            "extra_in_embedding": 0,
-        }
         rows = compute_cell_batch_reference_rows(
-            counts=emb_ref,
             mat=emb_ref,
             obs_df=obs_df,
             space_label="embedding_reference",
@@ -154,7 +131,6 @@ def run_evaluate_scib(cfg: dict[str, Any]) -> None:
             n_jobs=scib_benchmark_n_jobs,
             enable_bio=enable_bio,
             enable_batch=enable_batch,
-            extra=coverage_extra,
         )
         if not rows:
             logger.warning("Model %s: no scIB rows produced; skipping CSV write", model)

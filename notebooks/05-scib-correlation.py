@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.23.9"
+__generated_with = "0.23.5"
 app = marimo.App(width="medium")
 
 
@@ -9,16 +9,7 @@ def _(mo):
     mo.md(r"""
     # scIB and trajectory validation
 
-      Curated datasets only (`data/test-datasets.csv`).
-      Structure metrics from `6.3-analysis` use **null-corrected** scores
-      `(obs − null μ) / (1 − null μ)` (same as 7.1/7.2).
-      scIB and trajectory remain from `6-analysis` (not present under 6.3).
-      No scIB composites; all metrics aggregated by mean. One CSV export for correlation plot data.
-      Also checks whether **n cell types** confounds scIB scores across models.
-
-      **Marimo note:** each variable can be defined in only one cell (reactive DAG).
-      Shared logic lives in helper functions; downstream cells call them without redefining
-      the same names.
+    Correlate null-corrected structure metrics with scIB and trajectory scores.
     """)
     return
 
@@ -26,9 +17,8 @@ def _(mo):
 @app.cell
 def _():
     import sys
-    import os
-from pathlib import Path
     import warnings
+    from pathlib import Path
 
     import marimo as mo
     import matplotlib.pyplot as plt
@@ -41,22 +31,24 @@ from pathlib import Path
 
     REPO_ROOT = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(REPO_ROOT))
-    from scfm_controlled_manipulations.dataset_labels import assign_dataset_labels
-    from scfm_controlled_manipulations.io import evaluation_structure_nulls_parquet_path
+    from scfm_controlled_manipulations.common.io import evaluation_structure_nulls_parquet_path
+    from scfm_controlled_manipulations.common.notebook_env import (
+        analysis_root,
+        curated_datasets_path,
+        load_notebook_env,
+        reference_root,
+    )
 
-    ANALYSIS_ROOT = Path(
-        os.environ.get(
-            "SCFM_ANALYSIS_ROOT",
-            "/vault/amoneim/scfm-controlled-manipulations/6.2-analysis",
-        )
-    )
-    REFERENCE_ROOT = Path(
-        os.environ.get(
-            "SCFM_REFERENCE_ROOT",
-            "/vault/amoneim/scfm-controlled-manipulations/6-analysis",
-        )
-    )
-    CURATED_DATASETS_CSV = REPO_ROOT / "data" / "test-datasets.csv"
+    def load_curated_datasets(path: Path) -> pd.DataFrame:
+        """Load ``test-datasets.csv`` with ``dataset`` / ``dataset_label`` columns."""
+        frame = pd.read_csv(path).rename(columns={"Dataset Name": "dataset"})
+        frame["dataset_label"] = frame["Friendly Name"].astype(str).str.strip()
+        return frame
+
+    load_notebook_env()
+    ANALYSIS_ROOT = analysis_root()
+    REFERENCE_ROOT = reference_root()
+    CURATED_DATASETS_CSV = curated_datasets_path()
     FIGURE_4_DIR = REPO_ROOT / "figures" / "figure_4"
     FIGURE_4_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -178,8 +170,8 @@ from pathlib import Path
         REFERENCE_ROOT,
         SCIB_CATEGORIES,
         SCIB_SPACE,
-        assign_dataset_labels,
         evaluation_structure_nulls_parquet_path,
+        load_curated_datasets,
         mo,
         np,
         pd,
@@ -1652,8 +1644,8 @@ def _(
 
 
 @app.cell
-def _(CURATED_DATASETS_CSV, assign_dataset_labels, pd):
-    curated_meta_df = assign_dataset_labels(pd.read_csv(CURATED_DATASETS_CSV))
+def _(CURATED_DATASETS_CSV, load_curated_datasets, pd):
+    curated_meta_df = load_curated_datasets(CURATED_DATASETS_CSV)
     curated_meta_df["dataset_key"] = curated_meta_df["dataset"].astype(str)
     curated_meta_df["n_cell_types"] = pd.to_numeric(
         curated_meta_df["n_cell_types"], errors="coerce"
@@ -1898,14 +1890,10 @@ def _(
     mo.vstack(
         [
             mo.md(
-                f"""
-            ## Loaded outputs
-            - datasets discovered: **{len(load_summary_df)}**
-            - structure metric rows (`6.3-analysis`): **{len(main_raw_df):,}**
-            - null-corrected structure rows: **{n_null_corr:,}**
-            - scIB rows (`6-analysis`): **{len(scib_raw_df):,}**
-            - trajectory rows (`6-analysis`): **{len(trajectory_raw_df):,}**
-            """
+                f"## Loaded outputs — "
+                f"{len(load_summary_df)} datasets, "
+                f"{len(main_raw_df):,} structure / {n_null_corr:,} null-corrected, "
+                f"{len(scib_raw_df):,} scIB, {len(trajectory_raw_df):,} trajectory"
             ),
             load_summary_display_df,
         ]
@@ -1916,7 +1904,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## 1) Model performance on scIB and trajectory metrics
+    ## Model performance — scIB and trajectory
     """)
     return
 
@@ -1938,7 +1926,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## 2) scIB metrics then correlation plots
+    ## scIB metrics and correlations
     """)
     return
 
@@ -1999,12 +1987,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## 2b) scIB vs n cell types (possible confounder)
+    ## scIB vs n cell types
 
-    scIB bio metrics reward recovering annotated cell-type structure, so atlases with
-    more types can look "easier" or systematically different. Below: Spearman ρ of each
-    scIB metric (and bio/batch averages) vs **n cell types**, for every model, plus
-    scatters for the averages.
+    Whether bio scores track atlas type count.
     """)
     return
 
@@ -2069,7 +2054,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## 3) trajectory metrics then correlation plots
+    ## Trajectory metrics and correlations
     """)
     return
 
@@ -2102,7 +2087,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## 4) Export correlation plot data
+    ## Export correlation plot data
     """)
     return
 
@@ -2136,10 +2121,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## 5) Main figure
+    ## Main figure
 
-    4×3 scatter grid at 12 cm width (Arial 5–6 pt, Tableau Colorblind 10 model colors).
-    Full and bare versions export to `figures/figure_4/`.
+    Structure vs scIB/trajectory scatter grid.
     """)
     return
 
@@ -2184,12 +2168,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## 6) Bio conservation vs batch correction
-
-    Datasets flagged for both **Cell type task** and **Batch task** in
-    `data/test-datasets.csv`. Each point is one model×dataset pair using the
-    mean of scIB bio-conservation metrics vs the mean of batch-correction
-    metrics (same averages as the main figure).
+    ## Bio conservation vs batch correction
     """)
     return
 
@@ -2206,28 +2185,9 @@ def _(
         correlation_plot_df, bio_batch_dataset_set
     )
     bio_vs_batch_fig = plot_bio_vs_batch_scatter(bio_batch_points_df)
-    _n_ds = (
-        int(bio_batch_points_df["dataset_key"].nunique())
-        if not bio_batch_points_df.empty
-        else 0
-    )
-    _n_pts = len(bio_batch_points_df)
-    _caption = (
-        f"**Figure.** Relationship between scIB bio conservation and batch "
-        f"correction across embedding models. Each point is one model×dataset "
-        f"pair ({_n_pts} points; {_n_ds} curated datasets that provide both "
-        "cell-type and batch labels). The *x*-axis is the mean of scIB "
-        "bio-conservation metrics and the *y*-axis is the mean of scIB "
-        "batch-correction metrics on the reference embedding (same averages "
-        "as in the main correlation figure). Points are coloured and shaped "
-        "by model (PCA, scGPT, Geneformer, scFoundation, SCimilarity, "
-        "scConcept). Pearson *r* and Spearman ρ (inset) summarise the "
-        "association across all model×dataset points."
-    )
     mo.vstack(
         [
             bio_vs_batch_fig,
-            mo.md(_caption),
             bio_batch_points_df,
         ]
     )
@@ -2237,11 +2197,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## 6b) Bio conservation vs n cell types
-
-    Pooled scatter over curated datasets with cell-type scIB scores. Each point is
-    one model×dataset; *x* = `n_cell_types` from `data/test-datasets.csv`,
-    *y* = mean scIB bio-conservation score.
+    ## Bio conservation vs n cell types
     """)
     return
 
@@ -2271,12 +2227,6 @@ def _(
     ).sort_values(["dataset_key", "model"], kind="stable")
 
     bio_vs_nt_fig = plot_bio_vs_n_cell_types_scatter(bio_vs_nt_points_df)
-    _n_ds = (
-        int(bio_vs_nt_points_df["dataset_key"].nunique())
-        if not bio_vs_nt_points_df.empty
-        else 0
-    )
-    _n_pts = len(bio_vs_nt_points_df)
     _png = FIGURE_4_DIR / "bio_conservation_vs_n_cell_types.png"
     FIGURE_4_DIR.mkdir(parents=True, exist_ok=True)
     bio_vs_nt_fig.savefig(
@@ -2287,22 +2237,10 @@ def _(
         pad_inches=0.05,
         facecolor=bio_vs_nt_fig.get_facecolor(),
     )
-    _caption = (
-        f"**Figure.** scIB bio conservation versus number of annotated cell "
-        f"types. Each point is one model×dataset pair ({_n_pts} points; "
-        f"{_n_ds} curated datasets with cell-type labels). The *x*-axis is "
-        "`n_cell_types` from the curated dataset table; the *y*-axis is the "
-        "mean of scIB bio-conservation metrics on the reference embedding. "
-        "Points are coloured and shaped by model (PCA, scGPT, Geneformer, "
-        "scFoundation, SCimilarity, scConcept). Pearson *r* and Spearman ρ "
-        "with *p*-values (inset) summarise the association across all "
-        "model×dataset points."
-    )
     mo.vstack(
         [
             mo.md(f"Saved `{_png}`."),
             bio_vs_nt_fig,
-            mo.md(_caption),
             bio_vs_nt_points_df[
                 [
                     c
@@ -2324,13 +2262,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md("""
-    ## 7) Distortion metrics vs bio / batch / trajectory
+    ## Distortion vs bio / batch / trajectory
 
-    Metric × manipulation grids (null-corrected distortion scores on *y*).
-    Within each manipulation, scores are **averaged over strengths**.
-    Each point is one model×dataset; colour/marker encode the model.
-    Three figures use scIB bio conservation, scIB batch correction, and
-    trajectory averages as the *x*-axis.
+    Null-corrected scores averaged over strengths.
     """)
     return
 
@@ -2364,58 +2298,24 @@ def _(
             "scIB bio conservation",
             "Distortion metrics vs. scIB bio conservation",
             "distortion_vs_scib_bio",
-            (
-                "**Figure.** Distortion metrics versus scIB bio conservation. "
-                "Each panel shows one distortion metric (rows: Local RNX, Global "
-                "RNX, DistCorr, Leiden ARI) under one controlled manipulation "
-                "(columns: downsampling, gene dropout, Poisson resampling, local "
-                "smoothing). The *y*-axis is the null-corrected distortion score, "
-                "averaged over manipulation strengths; the *x*-axis is the mean "
-                "of scIB bio-conservation metrics on the reference embedding. "
-                "Each point is one model×dataset pair (datasets with cell-type "
-                "labels); colour and marker encode the embedding model (PCA, "
-                "scGPT, Geneformer, scFoundation, SCimilarity, scConcept). "
-                "Insets report Pearson *r* and Spearman ρ with *p*-values across "
-                "all model×dataset points in the panel."
-            ),
         ),
         (
             "scib_batch_avg",
             "scIB batch correction",
             "Distortion metrics vs. scIB batch correction",
             "distortion_vs_scib_batch",
-            (
-                "**Figure.** Distortion metrics versus scIB batch correction. "
-                "Same metric × manipulation layout as above. The *y*-axis is the "
-                "null-corrected distortion score averaged over strengths within "
-                "each manipulation; the *x*-axis is the mean of scIB "
-                "batch-correction metrics on the reference embedding. Points are "
-                "model×dataset pairs on datasets with batch labels; colour and "
-                "marker encode the embedding model. Insets report Pearson *r* "
-                "and Spearman ρ with *p*-values for each panel."
-            ),
         ),
         (
             "trajectory_avg",
             "Trajectory",
             "Distortion metrics vs. trajectory score",
             "distortion_vs_trajectory",
-            (
-                "**Figure.** Distortion metrics versus trajectory score. Same "
-                "metric × manipulation layout as above. The *y*-axis is the "
-                "null-corrected distortion score averaged over strengths within "
-                "each manipulation; the *x*-axis is the mean trajectory metric "
-                "on the reference embedding. Points are model×dataset pairs on "
-                "trajectory-labelled datasets; colour and marker encode the "
-                "embedding model. Insets report Pearson *r* and Spearman ρ with "
-                "*p*-values for each panel."
-            ),
         ),
     )
     FIGURE_4_DIR.mkdir(parents=True, exist_ok=True)
     _blocks = []
     _saved_paths = []
-    for _x_col, _x_lab, _title, _stem, _caption in _REF_FIGS:
+    for _x_col, _x_lab, _title, _stem in _REF_FIGS:
         _fig = plot_metric_manip_vs_reference(
             manip_vs_ref_df,
             x_col=_x_col,
@@ -2447,12 +2347,8 @@ def _(
         _blocks.extend(
             [
                 mo.md(f"### {_title}"),
-                mo.md(
-                    f"{_n} model×dataset pairs with both scores. "
-                    f"Saved `{_png_path}`."
-                ),
+                mo.md(f"Saved `{_png_path}` ({_n} pairs)."),
                 _fig,
-                mo.md(_caption),
             ]
         )
     mo.vstack(_blocks)

@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
-from scfm_controlled_manipulations.io import (
+from scfm_controlled_manipulations.common.io import (
     embedding_path,
     intervention_id,
     umap_coords_parquet_path,
@@ -93,7 +93,7 @@ def _write_toy_umap_fixture(
 
 class UmapPathHelpersTest(unittest.TestCase):
     def test_umap_parquet_path(self) -> None:
-        from scfm_controlled_manipulations.io import umap_dir
+        from scfm_controlled_manipulations.common.io import umap_dir
 
         self.assertEqual(umap_dir("/data/results"), Path("/data/results/umap"))
         self.assertEqual(
@@ -131,6 +131,20 @@ class UmapHelpersTest(unittest.TestCase):
         ref = rng.standard_normal((40, 6))
         rotation = special_ortho_group.rvs(6, random_state=0)
         man = ref @ rotation
+        aligned = procrustes_align(man, ref)
+        residual = np.linalg.norm(aligned - ref) / np.linalg.norm(ref)
+        self.assertLess(residual, 1e-6)
+
+    def test_procrustes_align_recovers_rotation_with_translation(self) -> None:
+        from scipy.stats import special_ortho_group
+
+        from scfm_controlled_manipulations.evaluation.run_umap import procrustes_align
+
+        rng = np.random.default_rng(1)
+        ref = rng.standard_normal((40, 6))
+        rotation = special_ortho_group.rvs(6, random_state=1)
+        shift = rng.standard_normal(6) * 3.0
+        man = ref @ rotation + shift
         aligned = procrustes_align(man, ref)
         residual = np.linalg.norm(aligned - ref) / np.linalg.norm(ref)
         self.assertLess(residual, 1e-6)

@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.23.9"
+__generated_with = "0.23.5"
 app = marimo.App(width="medium")
 
 
@@ -9,10 +9,7 @@ def _(mo):
     mo.md(r"""
     # Metric stability vs dataset size
 
-    1. **Single manipulation** — metric vs subsample size for one intervention setting.
-    2. **Summary tables** — per-curve convergence *n* across all manipulations.
-    3. **CV across subsample sizes** — median cross-seed CV by atlas (raw per-curve CV exported to CSV).
-    4. **Metric stabilization** — per-curve stabilization subsample size by atlas; combined CV + stabilization figure exported to `figures/figure_2`.
+    How structure metrics behave as atlas subsample size grows.
     """)
     return
 
@@ -29,15 +26,26 @@ def _():
     import pandas as pd
     import seaborn as sns
 
-    REPO_ROOT = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(REPO_ROOT))
-    sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-    from cellcount_sweep import (
-        CV_THRESHOLD,
-        DEFAULT_ATLASES,
-        DEFAULT_CELL_COUNTS,
-        discover_runs_from_processed,
+    from scfm_controlled_manipulations.common.notebook_env import (
+        load_notebook_env,
+        size_sweep_root,
     )
+
+    REPO_ROOT = load_notebook_env()
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "experiments" / "lib"))
+    try:
+        from cellcount_sweep import (
+            CV_THRESHOLD,
+            DEFAULT_ATLASES,
+            DEFAULT_CELL_COUNTS,
+            discover_runs_from_processed,
+        )
+    except ImportError as err:
+        raise ImportError(
+            "notebook 02 needs scripts/experiments/lib/cellcount_sweep.py "
+            "(lab-only; not shipped in the public package). "
+            "Keep a local scripts/experiments/ tree or skip this notebook."
+        ) from err
 
     FIGURE_FONT_SIZE = 8
     FIGURE_EXPORT_DPI = 300
@@ -82,8 +90,7 @@ def _():
         }
     )
 
-    VAULT = Path("/vault/amoneim/scfm-controlled-manipulations/archive")
-    SIZE_SWEEP_ROOT = VAULT / "size_sweep" / "processed_size_sweep"
+    SIZE_SWEEP_ROOT = size_sweep_root()
     FIGURE_2_DIR = REPO_ROOT / "figures" / "figure_2"
 
     ATLAS_DISPLAY_NAMES = {
@@ -235,7 +242,12 @@ def _(
 
     def _read_eval_csv(results_dir: Path, model: str) -> pd.DataFrame:
         path = results_dir / "evaluation" / f"{model}_metrics.csv"
-        return pd.read_csv(path) if path.is_file() else pd.DataFrame()
+        try:
+            if not path.is_file():
+                return pd.DataFrame()
+            return pd.read_csv(path)
+        except OSError:
+            return pd.DataFrame()
 
     def _enrich_intervention_params(metrics: pd.DataFrame, runs: list[dict]) -> pd.DataFrame:
         manip_dirs = {Path(r["results_dir"]) / "manipulations" for r in runs}
@@ -244,25 +256,31 @@ def _(
             h5ad_path = None
             for manip_dir in manip_dirs:
                 candidate = manip_dir / f"{iid}.h5ad"
-                if candidate.is_file():
-                    h5ad_path = candidate
-                    break
+                try:
+                    if candidate.is_file():
+                        h5ad_path = candidate
+                        break
+                except OSError:
+                    continue
             if h5ad_path is None:
                 continue
             name = metrics.loc[metrics["intervention_id"] == iid, "intervention_name"].iloc[0]
-            adata = ad.read_h5ad(h5ad_path, backed="r")
-            params = adata.uns.get("scfm_intervention", {}).get(name, {})
-            key = PARAM_KEYS.get(name)
-            value = params.get(key) if key else None
-            param_rows.append(
-                {
-                    "intervention_id": iid,
-                    "intervention_name": name,
-                    "param_key": key,
-                    "param_value": value,
-                }
-            )
-            adata.file.close()
+            try:
+                adata = ad.read_h5ad(h5ad_path, backed="r")
+                params = adata.uns.get("scfm_intervention", {}).get(name, {})
+                key = PARAM_KEYS.get(name)
+                value = params.get(key) if key else None
+                param_rows.append(
+                    {
+                        "intervention_id": iid,
+                        "intervention_name": name,
+                        "param_key": key,
+                        "param_value": value,
+                    }
+                )
+                adata.file.close()
+            except OSError:
+                continue
         if not param_rows:
             return metrics
         return metrics.merge(
@@ -1200,10 +1218,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Metric vs subsample size (one manipulation)
+    ### Metric vs subsample size
 
-    One intervention setting; lines show mean ± std across seeds at each subsample size.
-    Full and bare versions are shown below. The bare 1×4 export is 16.5 cm wide at 8 pt Roboto; data are exported to `figures/figure_2`.
+    Mean ± SD across seeds for one intervention.
     """)
     return
 
@@ -1255,10 +1272,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Convergence summary (all manipulations)
+    ### Convergence summary
 
-    **Convergence n** = smallest subsample size where every later step changes the metric by
-    at most `METRIC_CONVERGENCE_TOLERANCE[metric]` (absolute); `inf` if that never happens.
+    Smallest *n* where later steps stay within metric tolerance.
     """)
     return
 
@@ -1285,8 +1301,7 @@ def _(convergence_n_table, mo, np):
         mo.vstack(
             [
                 mo.md(
-                    f"**Per-atlas convergence summary** (median / p90 of `n_converged`; "
-                    f"{_n_inf} / {len(_rows)} curves never converged → `inf`)."
+                    f"**Per-atlas convergence** ({_n_inf}/{len(_rows)} curves → `inf`)."
                 ),
                 _summary,
                 _detail,
@@ -1300,8 +1315,7 @@ def _(mo):
     mo.md(r"""
     ### CV across subsample sizes
 
-    Median cross-seed CV across all manipulation × param × metric curves at each subsample size.
-    Raw CSV is exported to `figures/figure_2`; publication figure is combined with stabilization below.
+    Median cross-seed CV by atlas.
     """)
     return
 
@@ -1325,9 +1339,6 @@ def _(
 def _(mo):
     mo.md(r"""
     ### CV and metric stabilization
-
-    Side-by-side panels at 16.5 cm total width (8 pt Roboto). Per-curve stabilization CSV and
-    combined bare figure are exported to `figures/figure_2`.
     """)
     return
 

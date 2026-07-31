@@ -76,7 +76,7 @@ def evaluation_structure_nulls_parquet_path(results_dir: str | Path, model: str)
 
 
 def evaluation_cache_dir(results_dir: str | Path) -> Path:
-    """On-disk cache for expensive reference-side evaluation artifacts."""
+    """Directory for evaluation worker bootstrap snapshots."""
     return Path(results_dir) / "evaluation_cache"
 
 

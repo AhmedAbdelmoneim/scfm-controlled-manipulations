@@ -1,12 +1,10 @@
-"""Intervention sweep expansion and reference ID resolution (shared by pipeline + evaluation)."""
+"""Intervention sweep expansion and reference ID resolution."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from itertools import product
 from typing import Any
-
-from scfm_controlled_manipulations.io import intervention_id
 
 
 def is_sweep_value(value: Any) -> bool:
@@ -40,13 +38,8 @@ def expand_intervention_specs(specs: Sequence[Mapping[str, Any]]) -> list[dict[s
 
 
 def reference_intervention_id(config: dict[str, Any]) -> str:
-    """Resolve reference intervention id from config (string or legacy dict)."""
-    if rid := config.get("reference_intervention_id"):
-        return str(rid)
-    ref = config.get("reference_intervention")
-    if not ref:
-        raise ValueError(
-            "Config requires `reference_intervention_id` string or legacy "
-            "`reference_intervention` {{name, kwargs}}."
-        )
-    return intervention_id(ref["name"], dict(ref.get("kwargs") or {}))
+    """Resolve reference intervention id from config."""
+    rid = config.get("reference_intervention_id")
+    if not rid:
+        raise ValueError("Config requires `reference_intervention_id` string.")
+    return str(rid)

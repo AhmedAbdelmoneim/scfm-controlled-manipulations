@@ -56,7 +56,7 @@ force-sort-within-sections = true
 
 [tool.ruff.lint.per-file-ignores]
 # BLAS thread env must be set before numpy/scipy import (anndata/scanpy).
-"scfm_controlled_manipulations/pipeline.py" = ["E402"]
+"scfm_controlled_manipulations/interventions/run.py" = ["E402"]
 "scfm_controlled_manipulations/evaluation/run.py" = ["E402"]
 "scfm_controlled_manipulations/evaluation/run_scib.py" = ["E402"]
 "scfm_controlled_manipulations/evaluation/run_trajectory.py" = ["E402"]

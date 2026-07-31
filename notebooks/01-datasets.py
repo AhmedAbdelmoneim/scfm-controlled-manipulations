@@ -1,13 +1,13 @@
 import marimo
 
-__generated_with = "0.23.9"
+__generated_with = "0.23.5"
 app = marimo.App()
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Datasets for evaluation
+    # Datasets for evaluation
     """)
     return
 
@@ -30,11 +30,22 @@ def _():
     import scipy.io as sio
     import scipy.sparse as sp
 
-    DATA_DIR = Path("/vault/amoneim/scfm-controlled-manipulations/raw_datasets")
-    PROJECT_DIR = Path("/home/amoneim/scfm-controlled-manipulations")
-    CURATED_DATASETS_PATH = PROJECT_DIR / "data" / "test-datasets.csv"
-    PREPROCESSED_DIR = Path("/vault/amoneim/scfm-controlled-manipulations/2-preprocessed_datasets")
-    DOWNSAMPLED_DIR = Path("/vault/amoneim/scfm-controlled-manipulations/3-downsampled-datasets")
+    from scfm_controlled_manipulations.common.notebook_env import (
+        curated_datasets_path,
+        downsampled_dir,
+        load_notebook_env,
+        preprocessed_dir,
+        raw_datasets_dir,
+        repo_root,
+    )
+
+    load_notebook_env()
+
+    DATA_DIR = raw_datasets_dir()
+    PROJECT_DIR = repo_root()
+    CURATED_DATASETS_PATH = curated_datasets_path()
+    PREPROCESSED_DIR = preprocessed_dir()
+    DOWNSAMPLED_DIR = downsampled_dir()
     ENSEMBL_MAPPING_CACHE = PREPROCESSED_DIR / "gene_symbol_to_human_ensembl.csv"
     return (
         CURATED_DATASETS_PATH,
@@ -70,6 +81,7 @@ def _(mo):
 def _(
     CURATED_DATASETS_PATH,
     DATA_DIR,
+    PREPROCESSED_DIR,
     ad,
     gzip,
     np,
@@ -81,14 +93,49 @@ def _(
     tempfile,
     zipfile,
 ):
+    import warnings
+
     def load_h5ads(dataset_dir, recursive=False, exclude_parts=()):
+        if not dataset_dir.is_dir():
+            return {}
         paths = dataset_dir.rglob("*.h5ad") if recursive else dataset_dir.glob("*.h5ad")
-        return {
-            path.relative_to(dataset_dir).with_suffix("").as_posix().replace("/", "__"): sc.read_h5ad(path, backed="r")
-            for path in sorted(paths)
-            if "_downloads" not in path.parts
-            and not any(part in path.parts for part in exclude_parts)
-        }
+        loaded = {}
+        for path in sorted(paths):
+            if "_downloads" in path.parts:
+                continue
+            if any(part in path.parts for part in exclude_parts):
+                continue
+            key = path.relative_to(dataset_dir).with_suffix("").as_posix().replace("/", "__")
+            try:
+                loaded[key] = sc.read_h5ad(path, backed="r")
+            except Exception as exc:
+                warnings.warn(
+                    f"Skipping unreadable h5ad {path}: {type(exc).__name__}: {exc}",
+                    stacklevel=2,
+                )
+        return loaded
+
+    def backfill_h5ads(datasets, fallback_dir, names):
+        """Fill missing keys from fallback_dir/<name>.h5ad when present and readable."""
+        for name in names:
+            if name in datasets:
+                continue
+            path = fallback_dir / f"{name}.h5ad"
+            try:
+                if not path.is_file():
+                    continue
+            except OSError:
+                continue
+            try:
+                # Load into memory — curated preprocessed files are modest, and
+                # backed reads against flaky vault mounts hit Errno 5 mid-notebook.
+                datasets[name] = sc.read_h5ad(path)
+            except Exception as exc:
+                warnings.warn(
+                    f"Unreadable h5ad {path}: {type(exc).__name__}: {exc}",
+                    stacklevel=2,
+                )
+        return datasets
 
     TRAJECTORY_DIR = DATA_DIR / "trajectory_benchmark"
     TRAJECTORY_MIN_GENES_PER_CELL = 200
@@ -264,25 +311,60 @@ def _(
         return adata
 
     def load_trajectory_benchmark():
-        if not TRAJECTORY_DIR.is_dir():
-            return {}
-        return {
-            "emt": load_emt_trajectory(),
-            "veres": load_veres_trajectory(),
-            "ebdata": load_ebdata_trajectory(),
-            "hspc_ifna": load_hspc_trajectory(),
+        loaded = {}
+        # Prefer preprocessed curated trajectory h5ads when available.
+        for name in ("emt", "veres", "ebdata", "hspc_ifna"):
+            path = PREPROCESSED_DIR / f"{name}.h5ad"
+            try:
+                exists = path.is_file()
+            except OSError as exc:
+                warnings.warn(
+                    f"Skipping trajectory path check {path}: {exc}",
+                    stacklevel=2,
+                )
+                continue
+            if not exists:
+                continue
+            try:
+                loaded[name] = sc.read_h5ad(path)
+            except Exception as exc:
+                warnings.warn(
+                    f"Skipping unreadable preprocessed trajectory {path}: "
+                    f"{type(exc).__name__}: {exc}",
+                    stacklevel=2,
+                )
+        if len(loaded) == 4:
+            return loaded
+        try:
+            traj_dir_ok = TRAJECTORY_DIR.is_dir()
+        except OSError:
+            traj_dir_ok = False
+        if not traj_dir_ok:
+            return loaded
+        loaders = {
+            "emt": load_emt_trajectory,
+            "veres": load_veres_trajectory,
+            "ebdata": load_ebdata_trajectory,
+            "hspc_ifna": load_hspc_trajectory,
         }
+        for name, loader in loaders.items():
+            if name in loaded:
+                continue
+            try:
+                loaded[name] = loader()
+            except Exception as exc:
+                warnings.warn(
+                    f"Skipping trajectory dataset {name}: {type(exc).__name__}: {exc}",
+                    stacklevel=2,
+                )
+        return loaded
 
-    ATLASES = load_h5ads(DATA_DIR / "atlases")
-    SCEVAL = load_h5ads(DATA_DIR / "sceval")
-    HER2ST = load_h5ads(DATA_DIR / "scfm_eval" / "her2st")
-    SPATIALLIBD = load_h5ads(DATA_DIR / "scfm_eval" / "spatialLIBD")
-    SCFM_EVAL = load_h5ads(
-        DATA_DIR / "scfm_eval",
-        recursive=True,
-        exclude_parts=("her2st", "merfishhprd", "spatialLIBD"),
-    )
-    TRAJECTORY_BENCHMARK = load_trajectory_benchmark()
+    ATLASES = {}
+    SCEVAL = {}
+    HER2ST = {}
+    SPATIALLIBD = {}
+    SCFM_EVAL = {}
+
     CURATED_DATASETS = pd.read_csv(CURATED_DATASETS_PATH)
     for column in (
         "Downsampled",
@@ -293,8 +375,84 @@ def _(
     ):
         CURATED_DATASETS[column] = CURATED_DATASETS[column].astype(str).str.upper().eq("TRUE")
 
+    def _group_for_origin(origin: str) -> dict:
+        origin = str(origin).lower()
+        if origin == "sceval":
+            return SCEVAL
+        if origin == "scfm-eval-her2st":
+            return HER2ST
+        if "spatiallibd" in origin:
+            return SPATIALLIBD
+        if origin == "trajectory_benchmark":
+            return {}  # loaded separately below
+        return SCFM_EVAL
 
+    # Prefer preprocessed curated h5ads — raw vault trees are partially corrupt/hanging
+    # and loading every atlas/scfm_eval file OOMs the kernel.
+    _trajectory_names = set()
+    for _row in CURATED_DATASETS.to_dict("records"):
+        _name = str(_row["Dataset Name"])
+        _origin = str(_row["Meta origin"])
+        if _origin.lower() == "trajectory_benchmark":
+            _trajectory_names.add(_name)
+            continue
+        _group = _group_for_origin(_origin)
+        backfill_h5ads(_group, PREPROCESSED_DIR, [_name])
+        if _name not in _group:
+            # Fall back to raw group directories where still needed.
+            _raw_candidates = []
+            try:
+                if _origin.lower() == "sceval":
+                    _raw_candidates = [DATA_DIR / "sceval" / f"{_name}.h5ad"]
+                elif _origin.lower() == "scfm-eval-her2st":
+                    _raw_candidates = [
+                        DATA_DIR / "scfm_eval" / "her2st" / f"{_name}.h5ad"
+                    ]
+                elif "spatiallibd" in _origin.lower():
+                    _raw_candidates = [
+                        DATA_DIR / "scfm_eval" / "spatialLIBD" / f"{_name}.h5ad"
+                    ]
+                else:
+                    _raw_candidates = list(
+                        (DATA_DIR / "scfm_eval").rglob(f"{_name}.h5ad")
+                    )
+            except OSError as _exc:
+                warnings.warn(
+                    f"Raw lookup failed for {_name}: {_exc}",
+                    stacklevel=2,
+                )
+                _raw_candidates = []
+            for _path in _raw_candidates:
+                try:
+                    if not _path.is_file():
+                        continue
+                    _group[_name] = sc.read_h5ad(_path)
+                    break
+                except Exception as _exc:
+                    warnings.warn(
+                        f"Skipping unreadable h5ad {_path}: {type(_exc).__name__}: {_exc}",
+                        stacklevel=2,
+                    )
 
+    TRAJECTORY_BENCHMARK = load_trajectory_benchmark()
+    # Keep only curated trajectory datasets.
+    TRAJECTORY_BENCHMARK = {
+        k: v for k, v in TRAJECTORY_BENCHMARK.items() if k in _trajectory_names
+    }
+    _loaded_counts = {
+        "atlases": len(ATLASES),
+        "sceval": len(SCEVAL),
+        "her2st": len(HER2ST),
+        "spatialLIBD": len(SPATIALLIBD),
+        "scfm_eval": len(SCFM_EVAL),
+        "trajectory_benchmark": len(TRAJECTORY_BENCHMARK),
+    }
+    if sum(_loaded_counts.values()) == 0:
+        raise FileNotFoundError(
+            f"No datasets loaded under DATA_DIR={DATA_DIR} / PREPROCESSED_DIR={PREPROCESSED_DIR}. "
+            f"Group sizes={_loaded_counts}. "
+            "Check SCFM_RAW_DATASETS_DIR and SCFM_PREPROCESSED_DIR in the repo-root .env."
+        )
     return (
         ATLASES,
         CURATED_DATASETS,
@@ -408,7 +566,12 @@ def _(
         if not any(dataset_name in datasets for datasets in DATASET_GROUPS.values())
     ]
     if missing_curated_datasets:
-        raise KeyError(f"Curated datasets missing from loaded groups: {missing_curated_datasets}")
+        raise KeyError(
+            "Curated datasets missing from loaded groups: "
+            f"{missing_curated_datasets}. If these are HER2ST sections, check for corrupt "
+            "raw h5ads under SCFM_RAW_DATASETS_DIR/scfm_eval/her2st and readable fallbacks "
+            "under SCFM_PREPROCESSED_DIR."
+        )
 
     dataset_summary = pd.DataFrame(
         [
@@ -1119,7 +1282,7 @@ def _(mo):
     return
 
 
-@app.cell(hide_code=True)
+@app.cell
 def _(DOWNSAMPLED_DIR, PREPROCESSED_DIR, curated_dataset_items, pd, sc):
     OVERWRITE_DOWNSAMPLED = False
     DOWNSAMPLE_TARGET_CELLS = 5_000
@@ -1131,18 +1294,29 @@ def _(DOWNSAMPLED_DIR, PREPROCESSED_DIR, curated_dataset_items, pd, sc):
         for dataset_group, dataset_name, _, metadata in curated_dataset_items():
             input_path = PREPROCESSED_DIR / f"{dataset_name}.h5ad"
             output_path = DOWNSAMPLED_DIR / f"{dataset_name}.h5ad"
-            if output_path.exists() and not overwrite:
-                rows.append(
-                    {
-                        "dataset_group": dataset_group,
-                        "dataset_name": dataset_name,
-                        "input_path": str(input_path),
-                        "output_path": str(output_path),
-                        "status": "skipped_exists",
-                    }
-                )
-                continue
-            if not input_path.is_file():
+            if not overwrite:
+                try:
+                    already_exists = output_path.exists()
+                except OSError:
+                    already_exists = False
+                if already_exists:
+                    rows.append(
+                        {
+                            "dataset_group": dataset_group,
+                            "dataset_name": dataset_name,
+                            "input_path": str(input_path),
+                            "output_path": str(output_path),
+                            "status": "skipped_exists",
+                        }
+                    )
+                    continue
+            try:
+                input_ok = input_path.is_file()
+            except OSError as exc:
+                raise FileNotFoundError(
+                    f"Cannot access preprocessed dataset: {input_path} ({exc})"
+                ) from exc
+            if not input_ok:
                 raise FileNotFoundError(f"Missing preprocessed dataset: {input_path}")
 
             adata = sc.read_h5ad(input_path)

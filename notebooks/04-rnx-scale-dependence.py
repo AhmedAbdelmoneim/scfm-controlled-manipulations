@@ -1,34 +1,15 @@
 import marimo
 
-__generated_with = "0.23.9"
+__generated_with = "0.23.5"
 app = marimo.App(width="medium")
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # RNX in depth
+    # RNX scale dependence
 
-    Full **$R_{NX}(u)$** curves and **k-band endpoints** from stored
-    `rnx_curve_json` in `6.3-analysis` (embedding space, all cells).
-
-    0. Setup + load null-corrected scores (`avg`, `long`)
-    0b. Geneformer $\Delta$GL vs n cell types (per dataset)
-    0c. Spearman ρ(Local RNX, n cell types) — models × manips
-    0d. Publication figure — Local RNX vs n cell types heatmap
-    1. Raw $R_{NX}(u)$ curves — curated atlases (6 manip settings)
-    1a. Raw $R_{NX}(u)$ curves — all Droplet datasets
-    1a′. Geneformer per-cell $R_{NX}$ UMAPs — Droplet @ $f=0.95$
-    1b. Publication figure — mild downsampling (Brain, Spatial, Dendritic cells)
-    1c. UMAP vignettes — RNX-curve atlases (models × mild / harsh manips)
-    2. $R_{NX}$ at $k_{\min}$ / $k_{\max}$ — mildest vs harshest
-    2b. Publication figure — cohort $k$-band strip plot at downsampling $f=0.95$
-    3. Per-cell $R_{NX}$ UMAPs — ref / mild DS × atlases (CT + $R_{NX}$)
-    3b. Publication figure — per-cell $R_{NX}$ UMAPs (11.5 × 10 cm)
-    4. Brain — oligodendrocyte vs neuron per-cell $R_{NX}$
-
-    Data: `6.3-analysis` + curated `data/test-datasets.csv` +
-    `results/per_cell_rnx/per_cell_rnx.parquet`.
+    Full $R_{NX}(u)$ curves, k-band endpoints, and per-cell UMAPs.
     """)
     return
 
@@ -44,8 +25,7 @@ def _(mo):
 @app.cell
 def _():
     import warnings
-    import os
-from pathlib import Path
+    from pathlib import Path
 
     import marimo as mo
     import matplotlib.pyplot as plt
@@ -53,45 +33,34 @@ from pathlib import Path
     import pandas as pd
     import yaml
     from scipy import stats
-    from scfm_controlled_manipulations.dataset_labels import assign_dataset_labels
-    from scfm_controlled_manipulations.io import (
+    from scfm_controlled_manipulations.common.io import (
         evaluation_structure_nulls_parquet_path,
         intervention_id as make_intervention_id,
     )
-    from scfm_controlled_manipulations.sweep_config import expand_intervention_specs
+    from scfm_controlled_manipulations.common.notebook_env import (
+        analysis_root,
+        curated_datasets_path,
+        default_config_path,
+        load_notebook_env,
+        man_emb_root,
+        umap_root,
+    )
+    from scfm_controlled_manipulations.interventions.sweep import expand_intervention_specs
 
     warnings.filterwarnings("ignore", category=FutureWarning)
 
-    def _repo_root():
-        try:
-            return Path(__file__).resolve().parents[1]
-        except NameError:
-            _cwd = Path.cwd().resolve()
-            for _candidate in (_cwd, *_cwd.parents):
-                if (_candidate / "data" / "test-datasets.csv").is_file():
-                    return _candidate
-            return _cwd
+    def load_curated_datasets(path: Path) -> pd.DataFrame:
+        """Load ``test-datasets.csv`` with ``dataset`` / ``dataset_label`` columns."""
+        frame = pd.read_csv(path).rename(columns={"Dataset Name": "dataset"})
+        frame["dataset_label"] = frame["Friendly Name"].astype(str).str.strip()
+        return frame
 
-    REPO_ROOT = _repo_root()
-    CURATED_DATASETS_PATH = REPO_ROOT / "data" / "test-datasets.csv"
-    DEFAULT_CONFIG_PATH = REPO_ROOT / "configs" / "default.yaml"
-    VAULT_ROOT = Path(
-        os.environ.get(
-            "SCFM_VAULT_ROOT",
-            "/vault/amoneim/scfm-controlled-manipulations",
-        )
-    )
-    ANALYSIS_ROOT = Path(
-        os.environ.get("SCFM_ANALYSIS_ROOT", str(VAULT_ROOT / "6.2-analysis"))
-    )
-    MAN_EMB_ROOT = Path(
-        os.environ.get(
-            "SCFM_MAN_EMB_ROOT", str(VAULT_ROOT / "5.2-manipulation-embeddings")
-        )
-    )
-    UMAP_COORDS_ROOT = Path(
-        os.environ.get("SCFM_UMAP_ROOT", str(VAULT_ROOT / "6-analysis"))
-    )
+    REPO_ROOT = load_notebook_env()
+    CURATED_DATASETS_PATH = curated_datasets_path()
+    DEFAULT_CONFIG_PATH = default_config_path()
+    ANALYSIS_ROOT = analysis_root()
+    MAN_EMB_ROOT = man_emb_root()
+    UMAP_COORDS_ROOT = umap_root()
     FIGURE_RNX_DIR = REPO_ROOT / "figures" / "rnx-indepth"
     FIGURE_RNX_PUB_WIDTH_MM = 115.0  # 11.5 cm — three horizontal panels
     FIGURE_RNX_PUB_HEIGHT_MM = 45.0  # 4.5 cm incl. bottom legend
@@ -226,9 +195,9 @@ from pathlib import Path
         UMAP_COORDS_ROOT,
         apply_metric_ylim,
         apply_y_grid,
-        assign_dataset_labels,
         evaluation_structure_nulls_parquet_path,
         expand_intervention_specs,
+        load_curated_datasets,
         make_intervention_id,
         mo,
         np,
@@ -257,15 +226,15 @@ def _(
     MODELS,
     MODEL_DISPLAY_NAMES,
     PARAM_KEYS,
-    assign_dataset_labels,
     evaluation_structure_nulls_parquet_path,
     expand_intervention_specs,
+    load_curated_datasets,
     make_intervention_id,
     np,
     pd,
     yaml,
 ):
-    _curated = assign_dataset_labels(pd.read_csv(CURATED_DATASETS_PATH))
+    _curated = load_curated_datasets(CURATED_DATASETS_PATH)
     _meta = _curated[
         ["dataset", "dataset_label", "Technology", "n_cell_types", "Meta origin"]
     ].drop_duplicates("dataset")
@@ -431,10 +400,7 @@ def _(mo):
     mo.md(r"""
     ## Geneformer $\Delta$GL vs n cell types
 
-    One point per dataset. **$\Delta$GL = Global RNX − Local RNX** (null-corrected),
-    averaged over all manipulations and strengths. Top 10 by $\Delta$GL (red labels)
-    and top 10 by n cell types (blue labels) are annotated. Dashed line at zero:
-    Local and Global agree on average.
+    $\Delta$GL = Global − Local RNX, averaged over manipulations.
     """)
     return
 
@@ -547,10 +513,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Descriptor: n cell types
+    ## Local RNX vs n cell types
 
-    Same as `7.2-models-in-depth` §4 — Spearman ρ of null-corrected **Local RNX**
-    vs **n cell types** (models × manipulations), plus scatter panels to inspect points.
+    Spearman ρ by model × manipulation.
     """)
     return
 
@@ -762,7 +727,7 @@ def _(
         [
             mo.md("### Spearman heatmap"),
             fig_local_ntypes,
-            mo.md("### Raw scatter grid (inspect underlying points)"),
+            mo.md("### Scatter grid"),
             fig_local_ntypes_scatter,
         ]
     )
@@ -772,9 +737,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Publication figure — Spearman ρ(Local RNX, n cell types)
-
-    Full + bare SVG (Arial 6–7 pt, 3.5 × 4.6 cm full; bare 75% height).
+    ### Publication figure — Local RNX vs n cell types
     """)
     return
 
@@ -972,11 +935,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 1. Raw $R_{NX}(u)$ curves — curated atlases
+    ## Raw $R_{NX}(u)$ — curated atlases
 
-    **Stored `rnx_curve`** for six curated atlases across models at six settings
-    ($u=K/n$ log x-axis): mild / extreme downsample, mild / extreme gene dropout,
-    mild Poisson resampling, mild local smoothing.
+    Six manipulation settings; log $u=K/n$ x-axis.
     """)
     return
 
@@ -1214,11 +1175,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 1a. Raw $R_{NX}(u)$ curves — Droplet @ downsample $f=0.95$
-
-    **6 × 3** grid of all curated Droplet datasets (same order as the Geneformer
-    per-cell UMAP grid below: mean Geneformer per-cell $R_{NX}$ low → high).
-    One panel per dataset; all models overlaid at mild downsampling only.
+    ## Raw $R_{NX}(u)$ — Droplet @ $f=0.95$
     """)
     return
 
@@ -1437,13 +1394,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 1a′. Geneformer per-cell $R_{NX}$ UMAPs — Droplet @ downsample $f=0.95$
+    ## Geneformer per-cell $R_{NX}$ UMAPs — Droplet
 
-    **6 × 6** grids at **$k_{\mathrm{meso}}$** and **$k_{\min}$**: left three columns
-    coloured by per-cell $R_{NX,i}$; right three columns are the **same
-    datasets in the same order**, coloured by cell type. Shared RNX colour
-    scale within each grid. Scores from
-    `results/per_cell_rnx/per_cell_rnx_droplet_geneformer_ds095.parquet`.
+    Mild downsampling; RNX and cell-type colourings.
     """)
     return
 
@@ -1751,14 +1704,6 @@ def _(
         _figs = []
         for _band, _band_lab in _BANDS:
             _figs.append(mo.md(f"### {_band_lab}"))
-            _figs.append(
-                mo.md(
-                    "Left: shared RNX scale (2nd–98th percentile). "
-                    "Right: same panels coloured by cell type. "
-                    f"Sorted by mean per-cell $R_{{NX}}$ at {_band_lab} "
-                    "(low → high). Title `n=` is curated dataset size."
-                )
-            )
             _figs.append(_build_grid(_band, _band_lab))
         if _umap_errors:
             _figs.append(
@@ -1776,11 +1721,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 1b. Publication figure — $R_{NX}(u)$ at mild downsampling
-
-    Three horizontal panels: **Brain (D04)**, **spatialLIBD 151507**, and
-    **Dendritic cells** (Smart-seq plate). Full + bare SVG (Arial 6–7 pt,
-    11.5 × 4.5 cm; bare uses the same panel size, titles/labels stripped).
+    ## Publication figure — mild-downsampling curves
     """)
     return
 
@@ -2035,13 +1976,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 1c. UMAP vignettes — RNX-curve atlases
-
-    Precomputed Procrustes-aligned UMAPs from `6-analysis/<ds>/umap/`.
-    **Brain (D04)**, **Spatial (151507)**, **Dendritic cells** — rows = models,
-    columns = reference then mildest / harshest for each manipulation.
-    Cell-type colours from matched reference `h5ad`; panels annotated with
-    null-corrected Local / Global RNX (L/G).
+    ## UMAP vignettes — RNX-curve atlases
     """)
     return
 
@@ -2353,11 +2288,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 2b. Publication figure — $R_{NX}$ at $k_{\min}$ / $k_{\mathrm{meso}}$ / $k_{\max}$
-
-    Cohort strip plot at downsampling **$f=0.95$** — top row of the mildest-param
-    figure: columns = $k$-bands, points = all datasets, black bar = mean, x = models.
-    Full + bare SVG (Arial 6–7 pt, 11.5 × 4.5 cm full; bare 75% height).
+    ## Publication figure — k-band strips @ $f=0.95$
     """)
     return
 
@@ -2654,17 +2585,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 2. $R_{NX}$ at $k_{\min}$ / $k_{\max}$ — mildest vs harshest
+    ## $R_{NX}$ endpoints — mildest vs harshest
 
-    One strip figure (4 × 4):
-
-    - **rows** = Mildest $k_{\min}$, Mildest $k_{\max}$,
-      Harshest $k_{\min}$, Harshest $k_{\max}$
-    - **columns** = manipulations
-
-    Points = datasets; black bar = mean. Then **rank heatmaps** — one per
-    manipulation × severity: within each $k$-band, models are ranked by mean
-    $R_{NX}$ (**1 = best**).
+    Strip plots and within-band model ranks.
     """)
     return
 
@@ -3094,20 +3017,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 3. Per-cell $R_{NX}$ UMAPs
+    ## Per-cell $R_{NX}$ UMAPs
 
-    Grids from `results/per_cell_rnx/per_cell_rnx.parquet` + Procrustes
-    UMAPs (`6-analysis/<ds>/umap/`), shown at **$k_{\mathrm{meso}}$** and
-    **$k_{\mathrm{min}}$**:
-
-    - **rows** (4): scFoundation then Geneformer; within each model,
-      cell type then $R_{NX,i}$
-    - **columns** (6): for each atlas (Brain → Spatial → Dendritic cells),
-      **reference** then **mild downsampling** ($f=0.95$)
-
-    Reference panels have no manipulated $R_{NX}$ (shown grey on RNX rows).
-    Mild-DS RNX panels share one colour scale within each $k$-band;
-    panel text = mean $R_{NX}$.
+    Reference vs mild DS; cell type and $R_{NX,i}$ rows.
     """)
     return
 
@@ -3146,7 +3058,7 @@ def _(
     if not PER_CELL_RNX_PATH.is_file():
         _out = mo.md(
             f"_Missing `{PER_CELL_RNX_PATH}` — run "
-            "`scripts/compute_per_cell_rnx.py` first._"
+            "`scripts/experiments/compute_per_cell_rnx.py` first._"
         )
     else:
         _pcr_all = pd.read_parquet(PER_CELL_RNX_PATH)
@@ -3522,12 +3434,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 3b. Publication figure — per-cell $R_{NX}$ UMAPs
-
-    Same 4×6 layout as §3, exported for **$k_{\mathrm{meso}}$**,
-    **$k_{\mathrm{min}}$**, and **$k=15$**. Full + bare SVG (Arial 6–7 pt,
-    **11.5 × 10 cm**). Bare drops titles, row labels, mean annotations, and
-    colourbar label.
+    ## Publication figure — per-cell $R_{NX}$ UMAPs
     """)
     return
 
@@ -3585,7 +3492,7 @@ def _(
     if not PER_CELL_RNX_PATH.is_file():
         _out = mo.md(
             f"_Missing `{PER_CELL_RNX_PATH}` — run "
-            "`scripts/compute_per_cell_rnx.py` first._"
+            "`scripts/experiments/compute_per_cell_rnx.py` first._"
         )
     else:
         _pcr_all = pd.read_parquet(PER_CELL_RNX_PATH)
@@ -4044,11 +3951,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 4. Brain — oligodendrocyte vs neuron per-cell $R_{NX}$
+    ## Brain — oligodendrocyte vs neuron $R_{NX}$
 
-    Mild downsampling ($f=0.95$), all models, at **$k_{\mathrm{meso}}$**,
-    **$k_{\mathrm{min}}$**, and **$k=15$**. Neurons = glutamatergic +
-    GABAergic. Violins show the full per-cell distribution.
+    Per-cell distributions at mild downsampling.
     """)
     return
 
@@ -4169,7 +4074,7 @@ def _(
                         m for m in MODELS if m in set(_pcr["model"].astype(str))
                     ]
                     if not _models or _pcr.empty:
-                        return None, None, None
+                        return None, None
                     _plot = _pcr.copy()
                     _plot["lineage"] = _plot["cell_type"].map(_lineage)
                     _plot = _plot.dropna(subset=["lineage"])
@@ -4259,51 +4164,6 @@ def _(
                     )
                     _fig.tight_layout()
 
-                    _n_oligo = int(
-                        (
-                            _plot["model"].eq(_models[0])
-                            & _plot["lineage"].eq("Oligodendrocyte")
-                        ).sum()
-                    )
-                    _n_neuron = int(
-                        (
-                            _plot["model"].eq(_models[0])
-                            & _plot["lineage"].eq("Neuron")
-                        ).sum()
-                    )
-                    _caption = (
-                        f"**Figure** ({band_lab}). Brain dataset — per-cell "
-                        "neighbourhood distortion at downsample "
-                        f"$f={_pval:g}$. "
-                        "Violin plots show the distribution of per-cell "
-                        rf"$R_{{NX,i}}({band_lab[1:-1]})$ "
-                        "(chance-corrected $k$-NN overlap between the reference "
-                        "and mildly downsampled embeddings"
-                        + (
-                            r"; mesoscale "
-                            r"$k_{\mathrm{meso}}=\mathrm{round}(\sqrt{N-2})$"
-                            if band == "kmid"
-                            else (
-                                r"; local $k_{\mathrm{min}}=1$"
-                                if band == "kmin"
-                                else r"; $k=15$"
-                            )
-                        )
-                        + ") for oligodendrocytes vs neurons, across all models "
-                        "(PCA, scGPT, Geneformer, scFoundation, SCimilarity, "
-                        "scConcept). Horizontal lines mark medians; dashed line "
-                        "at zero is chance-level preservation. "
-                        "**Lineage mapping** from the dataset `cell_type` labels: "
-                        f"**Oligodendrocyte** = `oligodendrocyte` (n={_n_oligo}; "
-                        "exact match only — `oligodendrocyte precursor cell` "
-                        "excluded); "
-                        f"**Neuron** = `glutamatergic neuron` + "
-                        f"`GABAergic neuron` (n={_n_neuron}; any label "
-                        "containing “neuron”). "
-                        "Other types (astrocyte, microglia, OPC, vascular, etc.) "
-                        "are omitted. Dataset: scFM-Eval Brain (D04), 10x, "
-                        "N=5,000 cells."
-                    )
                     _gf = (
                         _pcr[_pcr["model"].eq("geneformer")][
                             ["cell_id", "cell_type", "rnx_cell"]
@@ -4320,12 +4180,12 @@ def _(
                         .reset_index(drop=True)
                     )
                     _gf[f"rnx_{band}"] = _gf[f"rnx_{band}"].round(6)
-                    return _fig, _caption, _gf
+                    return _fig, _gf
 
                 _blocks = []
                 gf_cells = pd.DataFrame()
                 for _band, _band_lab in _BANDS:
-                    _fig, _caption, _gf = _draw_violin(_band, _band_lab)
+                    _fig, _gf = _draw_violin(_band, _band_lab)
                     if _fig is None:
                         _blocks.append(
                             mo.md(f"_No Brain per-cell RNX for `{_band}`._")
@@ -4337,13 +4197,6 @@ def _(
                         [
                             mo.md(f"### {_band_lab}"),
                             _fig,
-                            mo.md(_caption),
-                            mo.md(
-                                f"**Geneformer per-cell table** — Brain @ "
-                                f"downsample $f={_pval:g}$, {_band_lab} "
-                                f"({len(_gf)} cells; sorted low → high "
-                                r"$R_{NX}$)."
-                            ),
                             mo.ui.table(_gf, selection=None, page_size=25),
                         ]
                     )

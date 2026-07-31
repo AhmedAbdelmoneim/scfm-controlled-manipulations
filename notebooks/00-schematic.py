@@ -9,9 +9,7 @@ def _(mo):
     mo.md(r"""
     # Manipulation schematic
 
-    One panel per intervention used in the evaluation. Each bar is a gene’s
-    expression in a toy cell; light ghost bars show the original profile under
-    each corruption.
+    One panel per intervention; ghost bars = original expression.
     """)
     return
 

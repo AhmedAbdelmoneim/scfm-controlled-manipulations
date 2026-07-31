@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scfm_controlled_manipulations.compute_env import apply_thread_limits
+from scfm_controlled_manipulations.common.compute_env import apply_thread_limits
 
 apply_thread_limits(threads_per_process=1)
 
@@ -13,6 +13,12 @@ from typing import Any
 
 import pandas as pd
 
+from scfm_controlled_manipulations.common.io import (
+    embedding_path,
+    evaluation_dir,
+    evaluation_trajectory_metrics_csv_path,
+    manipulations_dir,
+)
 from scfm_controlled_manipulations.evaluation.data import (
     _as_dense_embedding,
     read_h5ad_for_eval,
@@ -24,13 +30,7 @@ from scfm_controlled_manipulations.evaluation.run import (
     _dataset_id,
     merge_evaluation_config,
 )
-from scfm_controlled_manipulations.io import (
-    embedding_path,
-    evaluation_dir,
-    evaluation_trajectory_metrics_csv_path,
-    manipulations_dir,
-)
-from scfm_controlled_manipulations.sweep_config import reference_intervention_id
+from scfm_controlled_manipulations.interventions.sweep import reference_intervention_id
 
 logger = logging.getLogger(__name__)
 
@@ -103,13 +103,6 @@ def run_evaluate_trajectory(cfg: dict[str, Any]) -> None:
             )
             continue
         emb_ref = _as_dense_embedding(ad_emb_ref.X)
-        coverage_extra = {
-            "n_cells_total": int(ad_emb_ref.n_obs),
-            "n_cells_used": int(ad_emb_ref.n_obs),
-            "cell_coverage": 1.0,
-            "missing_in_embedding": 0,
-            "extra_in_embedding": 0,
-        }
         rows = compute_trajectory_reference_rows(
             mat=emb_ref,
             obs_df=obs_df,
@@ -123,7 +116,6 @@ def run_evaluate_trajectory(cfg: dict[str, Any]) -> None:
             n_neighbors=n_neighbors,
             n_dcs=n_dcs,
             n_permutations=n_permutations,
-            extra=coverage_extra,
         )
         if not rows:
             logger.warning("Model %s: no trajectory rows produced; skipping CSV write", model)

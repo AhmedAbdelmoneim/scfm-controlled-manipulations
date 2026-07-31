@@ -47,10 +47,35 @@ create_environment:
 
 CONFIG ?= configs/default.yaml
 
+## Prepare input h5ad(s): gene_name / ensembl_id columns + symbol var_names
+## Usage: make precheck INPUT=file.h5ad [OUTPUT=out.h5ad | IN_PLACE=1]
+##    or: make precheck INPUT_DIR=dir/ [OUTPUT_DIR=out/ | IN_PLACE=1]
+.PHONY: precheck
+precheck:
+	@if [ -n "$(INPUT)" ]; then \
+		if [ -n "$(IN_PLACE)" ]; then \
+			uv run python -m scfm_controlled_manipulations.precheck --input "$(INPUT)" --in-place; \
+		elif [ -n "$(OUTPUT)" ]; then \
+			uv run python -m scfm_controlled_manipulations.precheck --input "$(INPUT)" --output "$(OUTPUT)"; \
+		else \
+			echo "Usage: make precheck INPUT=file.h5ad OUTPUT=out.h5ad  OR  IN_PLACE=1"; exit 1; \
+		fi; \
+	elif [ -n "$(INPUT_DIR)" ]; then \
+		if [ -n "$(IN_PLACE)" ]; then \
+			uv run python -m scfm_controlled_manipulations.precheck --input-dir "$(INPUT_DIR)" --in-place; \
+		elif [ -n "$(OUTPUT_DIR)" ]; then \
+			uv run python -m scfm_controlled_manipulations.precheck --input-dir "$(INPUT_DIR)" --output-dir "$(OUTPUT_DIR)"; \
+		else \
+			echo "Usage: make precheck INPUT_DIR=dir/ OUTPUT_DIR=out/  OR  IN_PLACE=1"; exit 1; \
+		fi; \
+	else \
+		echo "Usage: make precheck INPUT=file.h5ad ...  OR  INPUT_DIR=dir/ ..."; exit 1; \
+	fi
+
 ## Run interventions on input_h5ad (writes results/manipulations/*.h5ad)
 .PHONY: manipulate
 manipulate:
-	uv run python -m scfm_controlled_manipulations.pipeline manipulate --config $(CONFIG)
+	uv run python -m scfm_controlled_manipulations manipulate --config $(CONFIG)
 
 ## Paired structure metrics (embedding vs reference) into results_dir/evaluation
 .PHONY: evaluate

@@ -1,39 +1,36 @@
 from __future__ import annotations
 
 # Pin BLAS/OpenMP to 1 thread before numpy/scipy load (via anndata/scanpy).
-from scfm_controlled_manipulations.compute_env import apply_thread_limits
+from scfm_controlled_manipulations.common.compute_env import apply_thread_limits
 
 apply_thread_limits(threads_per_process=1)
 
-import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import gc
 import logging
 import multiprocessing as mp
 from pathlib import Path
-import re
 from typing import Any
 
 import anndata as ad
 import scanpy as sc
-import yaml
 
-from scfm_controlled_manipulations import interventions
-from scfm_controlled_manipulations.evaluation.run import run_evaluate
-from scfm_controlled_manipulations.evaluation.run_scib import run_evaluate_scib
-from scfm_controlled_manipulations.evaluation.run_trajectory import run_evaluate_trajectory
-from scfm_controlled_manipulations.evaluation.run_umap import run_umap
-from scfm_controlled_manipulations.io import (
+from scfm_controlled_manipulations.common.io import (
     intervention_id,
     manipulation_path,
     manipulations_dir,
 )
-from scfm_controlled_manipulations.qc import filter_zero_count_cells
-from scfm_controlled_manipulations.sweep_config import expand_intervention_specs
+from scfm_controlled_manipulations.common.qc import filter_zero_count_cells
+from scfm_controlled_manipulations.interventions.sweep import expand_intervention_specs
+from scfm_controlled_manipulations.precheck.gene_metadata import require_gene_metadata
+
+from . import REGISTRY
 
 logger = logging.getLogger(__name__)
 _WORKER_ADATA: ad.AnnData | None = None
+
+_H5AD_COMPRESSION = "gzip"
 
 
 def _configure_logging(level: str = "INFO") -> None:
@@ -55,105 +52,11 @@ def _configure_logging(level: str = "INFO") -> None:
         logging.getLogger(dependency_logger).setLevel(logging.WARNING)
 
 
-def _load_config(path: str | Path) -> dict[str, Any]:
-    with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f)
-
-
 def refresh_count_metadata(adata: ad.AnnData) -> None:
     """Refresh count-derived QC metadata after an intervention changes ``adata.X``."""
     sc.pp.calculate_qc_metrics(adata, percent_top=None, inplace=True)
     adata.obs["n_counts"] = adata.obs["total_counts"]
     adata.obs["n_genes"] = adata.obs["n_genes_by_counts"]
-
-
-def _first_existing_var_column(adata: ad.AnnData, candidates: Sequence[str]) -> str | None:
-    return next((column for column in candidates if column in adata.var), None)
-
-
-def _looks_like_ensembl_ids(values: Sequence[Any]) -> bool:
-    pattern = re.compile(r"^ENS[A-Z]*G\d+(?:\.\d+)?$")
-    values = [str(value) for value in values]
-    return bool(values) and all(pattern.match(value) for value in values)
-
-
-def ensure_gene_metadata(
-    adata: ad.AnnData,
-    *,
-    gene_name_column: str = "gene_name",
-    ensembl_id_column: str = "ensembl_id",
-) -> None:
-    """Ensure stable gene name and Ensembl ID columns exist in ``adata.var``."""
-    if gene_name_column not in adata.var:
-        source = _first_existing_var_column(
-            adata,
-            [
-                "gene_name",
-                "gene_names",
-                "gene_symbol",
-                "gene_symbols",
-                "symbol",
-                "feature_name",
-                "name",
-            ],
-        )
-        adata.var[gene_name_column] = (
-            adata.var[source].astype(str).to_numpy() if source else adata.var_names.astype(str)
-        )
-        logger.info(
-            "Added var[%s] from %s",
-            gene_name_column,
-            f"var[{source}]" if source else "var_names",
-        )
-
-    if ensembl_id_column in adata.var:
-        return
-
-    source = _first_existing_var_column(
-        adata,
-        [
-            "ensembl_id",
-            "ensembl_gene_id",
-            "gene_id",
-            "gene_ids",
-            "feature_id",
-            "id",
-        ],
-    )
-    if source:
-        adata.var[ensembl_id_column] = adata.var[source].astype(str).to_numpy()
-        logger.info("Added var[%s] from var[%s]", ensembl_id_column, source)
-        return
-
-    if _looks_like_ensembl_ids(adata.var_names):
-        adata.var[ensembl_id_column] = adata.var_names.astype(str)
-        logger.info("Added var[%s] from var_names", ensembl_id_column)
-        return
-
-    raise ValueError(
-        "Could not infer Ensembl gene IDs. Add an `ensembl_id` column to `adata.var`, "
-        "or provide one of: ensembl_gene_id, gene_id, gene_ids, feature_id, id."
-    )
-
-
-def set_var_names_to_gene_names(
-    adata: ad.AnnData,
-    *,
-    gene_name_column: str = "gene_name",
-) -> None:
-    """Use gene symbols as AnnData variable names for embedding-ready outputs."""
-    if gene_name_column not in adata.var:
-        raise ValueError(f"Cannot set var_names: adata.var['{gene_name_column}'] is missing")
-
-    gene_names = adata.var[gene_name_column].astype(str)
-    invalid = adata.var[gene_name_column].isna() | (gene_names.str.strip() == "")
-    if invalid.any():
-        raise ValueError(
-            f"Cannot set var_names: adata.var['{gene_name_column}'] contains "
-            f"{int(invalid.sum())} missing or empty gene names"
-        )
-
-    adata.var_names = gene_names.to_numpy()
 
 
 def slim_manipulated_adata(adata: ad.AnnData) -> None:
@@ -174,33 +77,26 @@ def slim_manipulated_adata(adata: ad.AnnData) -> None:
 
 def prepare_manipulated_adata(adata: ad.AnnData, options: Mapping[str, Any]) -> None:
     """Apply final output invariants before writing a manipulated AnnData file."""
-    ensure_gene_metadata(
+    gene_name_column = str(options.get("gene_name_column", "gene_name"))
+    ensembl_id_column = str(options.get("ensembl_id_column", "ensembl_id"))
+    require_gene_metadata(
         adata,
-        gene_name_column=str(options.get("gene_name_column", "gene_name")),
-        ensembl_id_column=str(options.get("ensembl_id_column", "ensembl_id")),
-    )
-    set_var_names_to_gene_names(
-        adata,
-        gene_name_column=str(options.get("gene_name_column", "gene_name")),
+        gene_name_column=gene_name_column,
+        ensembl_id_column=ensembl_id_column,
     )
     refresh_count_metadata(adata)
-
-    if options.get("slim_outputs", True):
-        slim_manipulated_adata(adata)
-
+    slim_manipulated_adata(adata)
     adata.uns["scfm_pipeline"] = {
         "qc_metadata_refreshed": True,
-        "slimmed_output": bool(options.get("slim_outputs", True)),
-        "gene_name_column": str(options.get("gene_name_column", "gene_name")),
-        "ensembl_id_column": str(options.get("ensembl_id_column", "ensembl_id")),
-        "var_names": str(options.get("gene_name_column", "gene_name")),
+        "slimmed_output": True,
+        "gene_name_column": gene_name_column,
+        "ensembl_id_column": ensembl_id_column,
+        "var_names": gene_name_column,
     }
 
 
 def _output_options(config: Mapping[str, Any]) -> dict[str, Any]:
     return {
-        "slim_outputs": config.get("slim_manipulated_outputs", True),
-        "h5ad_compression": config.get("h5ad_compression", "gzip"),
         "gene_name_column": config.get("gene_name_column", "gene_name"),
         "ensembl_id_column": config.get("ensembl_id_column", "ensembl_id"),
         "hvg_n_top_genes": config.get("hvg_n_top_genes", 2000),
@@ -209,11 +105,8 @@ def _output_options(config: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _write_h5ad(adata: ad.AnnData, path: Path, compression: str | None) -> None:
-    if compression:
-        adata.write_h5ad(path, compression=compression)
-    else:
-        adata.write_h5ad(path)
+def _write_h5ad(adata: ad.AnnData, path: Path) -> None:
+    adata.write_h5ad(path, compression=_H5AD_COMPRESSION)
 
 
 def _format_spec(spec: Mapping[str, Any]) -> str:
@@ -233,7 +126,7 @@ def _write_reference_h5ad(
     reference = adata_in.copy()
     prepare_manipulated_adata(reference, output_options)
     reference.uns["scfm_reference"] = {"source": "input_h5ad"}
-    _write_h5ad(reference, out_path, output_options.get("h5ad_compression"))
+    _write_h5ad(reference, out_path)
     logger.info("Wrote reference h5ad to %s", out_path)
 
 
@@ -314,11 +207,11 @@ def _apply_and_write_manipulation(
         }
 
     logger.debug("Applying intervention %s kwargs=%s", name, kwargs)
-    cls = interventions.REGISTRY[name]
+    cls = REGISTRY[name]
     intervention = cls(**kwargs)
     out = intervention.apply(adata_in, seed=seed)
     prepare_manipulated_adata(out, output_options)
-    _write_h5ad(out, out_path, output_options.get("h5ad_compression"))
+    _write_h5ad(out, out_path)
     logger.debug("Wrote manipulation %s to %s", iid, out_path)
     return {
         "intervention_id": iid,
@@ -329,19 +222,24 @@ def _apply_and_write_manipulation(
     }
 
 
+def _load_input_adata(input_path: Path | str, options: Mapping[str, Any]) -> ad.AnnData:
+    adata = ad.read_h5ad(input_path)
+    require_gene_metadata(
+        adata,
+        gene_name_column=str(options.get("gene_name_column", "gene_name")),
+        ensembl_id_column=str(options.get("ensembl_id_column", "ensembl_id")),
+    )
+    filter_zero_count_cells(adata)
+    return adata
+
+
 def _init_worker_adata(input_path: str, options: Mapping[str, Any]) -> None:
     global _WORKER_ADATA
 
     apply_thread_limits(threads_per_process=1)
     _configure_logging(str(options.get("log_level", "INFO")))
     logger.debug("Worker loading input AnnData from %s", input_path)
-    _WORKER_ADATA = ad.read_h5ad(input_path)
-    ensure_gene_metadata(
-        _WORKER_ADATA,
-        gene_name_column=str(options.get("gene_name_column", "gene_name")),
-        ensembl_id_column=str(options.get("ensembl_id_column", "ensembl_id")),
-    )
-    filter_zero_count_cells(_WORKER_ADATA)
+    _WORKER_ADATA = _load_input_adata(input_path, options)
     logger.debug(
         "Worker loaded input AnnData with %d cells and %d genes",
         _WORKER_ADATA.n_obs,
@@ -379,44 +277,13 @@ def _prepare_reference_phase(
     input_path: Path,
     manip_dir: Path,
     output_options: Mapping[str, Any],
-    specs: Sequence[Mapping[str, Any]],
-    *,
-    prewarm_caches: bool,
 ) -> ad.AnnData:
-    """Load input, ensure gene metadata, write reference + HVG, optionally prewarm caches."""
+    """Load prepared input, write reference + HVG."""
     logger.info("Loading input AnnData from %s", input_path)
-    adata_in = ad.read_h5ad(input_path)
-    ensure_gene_metadata(
-        adata_in,
-        gene_name_column=str(output_options["gene_name_column"]),
-        ensembl_id_column=str(output_options["ensembl_id_column"]),
-    )
-    filter_zero_count_cells(adata_in)
+    adata_in = _load_input_adata(input_path, output_options)
     logger.info("Loaded input AnnData with %d cells and %d genes", adata_in.n_obs, adata_in.n_vars)
     _write_embedding_inputs(adata_in, manip_dir, output_options)
-    if prewarm_caches:
-        _prewarm_intervention_caches(adata_in, specs, output_options)
     return adata_in
-
-
-def _prewarm_intervention_caches(
-    adata_in: ad.AnnData,
-    specs: Sequence[Mapping[str, Any]],
-    output_options: Mapping[str, Any],
-) -> None:
-    cache_warmers = []
-    for spec in specs:
-        cls = interventions.REGISTRY[str(spec["name"])]
-        intervention = cls(**dict(spec.get("kwargs") or {}))
-        if hasattr(intervention, "warm_cache"):
-            cache_warmers.append(intervention)
-
-    if not cache_warmers:
-        return
-
-    logger.info("Prewarming caches for %d chromosome-aware variants", len(cache_warmers))
-    for intervention in cache_warmers:
-        intervention.warm_cache(adata_in)
 
 
 def run_manipulate(config: dict[str, Any]) -> None:
@@ -443,13 +310,7 @@ def run_manipulate(config: dict[str, Any]) -> None:
         manip_dir,
     )
     if workers == 1:
-        adata_in = _prepare_reference_phase(
-            input_path,
-            manip_dir,
-            output_options,
-            specs,
-            prewarm_caches=False,
-        )
+        adata_in = _prepare_reference_phase(input_path, manip_dir, output_options)
         for index, spec in enumerate(specs, start=1):
             result = _apply_and_write_manipulation(
                 adata_in, results_dir, manip_dir, spec, seed, output_options
@@ -459,13 +320,7 @@ def run_manipulate(config: dict[str, Any]) -> None:
         return
 
     logger.info("Launching %d manipulation workers", workers)
-    adata_in = _prepare_reference_phase(
-        input_path,
-        manip_dir,
-        output_options,
-        specs,
-        prewarm_caches=True,
-    )
+    adata_in = _prepare_reference_phase(input_path, manip_dir, output_options)
     try:
         del adata_in
     finally:
@@ -492,68 +347,3 @@ def run_manipulate(config: dict[str, Any]) -> None:
             result = future.result()
             _log_manipulation_progress(done, len(specs), result)
     logger.info("Finished manipulation run: %d/%d variants complete", len(specs), len(specs))
-
-
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="SCFM controlled manipulations pipeline")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    p_man = sub.add_parser("manipulate", help="Run interventions on input_h5ad")
-    p_man.add_argument("--config", type=Path, required=True)
-
-    p_ev = sub.add_parser(
-        "evaluate",
-        help="Structure metrics (embedding) vs reference for each manipulation",
-    )
-    p_ev.add_argument("--config", type=Path, required=True)
-
-    p_scib = sub.add_parser(
-        "evaluate-scib",
-        help="scIB bio/batch metrics on reference embedding only (separate CSV)",
-    )
-    p_scib.add_argument("--config", type=Path, required=True)
-
-    p_traj = sub.add_parser(
-        "evaluate-trajectory",
-        help="Trajectory inference metrics on reference embedding only (separate CSV)",
-    )
-    p_traj.add_argument("--config", type=Path, required=True)
-
-    p_umap = sub.add_parser(
-        "umap",
-        help="Reference-fit UMAP coords for every model/manipulation (Parquet)",
-    )
-    p_umap.add_argument("--config", type=Path, required=True)
-    return parser
-
-
-def _run_command(command: str, cfg: dict[str, Any]) -> None:
-    if command == "manipulate":
-        run_manipulate(cfg)
-        return
-    if command == "evaluate":
-        run_evaluate(cfg)
-        return
-    if command == "evaluate-scib":
-        run_evaluate_scib(cfg)
-        return
-    if command == "evaluate-trajectory":
-        run_evaluate_trajectory(cfg)
-        return
-    if command == "umap":
-        run_umap(cfg)
-        return
-    raise ValueError(f"Unsupported command: {command}")
-
-
-def main() -> None:
-    parser = _build_parser()
-    args = parser.parse_args()
-    cfg = _load_config(args.config)
-    _configure_logging(str(cfg.get("log_level", "INFO")))
-    logger.info("Loaded config from %s", args.config)
-    _run_command(args.command, cfg)
-
-
-if __name__ == "__main__":
-    main()

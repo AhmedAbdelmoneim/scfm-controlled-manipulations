@@ -4,7 +4,7 @@ import anndata as ad
 import numpy as np
 import scipy.sparse as sp
 
-from scfm_controlled_manipulations.base import Intervention
+from .base import Intervention
 
 
 class GeneDropout(Intervention):
@@ -30,11 +30,9 @@ class GeneDropout(Intervention):
         out.X = sp.csr_matrix((new_data, X.indices.copy(), X.indptr.copy()), shape=X.shape)
         out.X.eliminate_zeros()
 
-        actual_dropped = (~keep_mask).sum() / len(keep_mask) if len(keep_mask) else 0
         out.uns["scfm_intervention"] = {
             self.name: {
                 "dropout_rate": self.dropout_rate,
-                "actual_fraction_dropped": float(actual_dropped),
                 "seed": seed,
             }
         }

@@ -1,4 +1,5 @@
 # Paths are relative to cwd unless absolute.
+# Run `make precheck INPUT=...` on input_h5ad before manipulate (gene_name / ensembl_id / var_names).
 input_h5ad: <path to the input h5ad file>
 embeddings_root: <path to the embeddings root directory>
 manipulations_dir: null  # optional; defaults to results_dir/manipulations
@@ -10,8 +11,6 @@ log_level: INFO
 # Parallel workers speed up sweeps, but each worker holds one copy of the input AnnData in memory.
 manipulation_workers: 4
 overwrite_manipulations: true
-slim_manipulated_outputs: true
-h5ad_compression: gzip
 gene_name_column: gene_name
 ensembl_id_column: ensembl_id
 hvg_n_top_genes: 2000
@@ -40,27 +39,30 @@ models: [pca, scgpt, geneformer, scfoundation, scimilarity, scconcept]
 # scIB bio/batch metrics are separate: ``make evaluate-scib`` (reference embedding only).
 # Trajectory inference metrics are separate: ``make evaluate-trajectory`` (reference embedding only).
 evaluation:
-  leiden_k: 15
   distance_metrics: [euclidean]
+  leiden_k: 15
   leiden_resolutions: [0.25, 0.5, 1.0, 2.0]
+
   cell_type_col: cell_type
   batch_col: batch
   dataset_id: null
+
   evaluation_workers: 8
-  evaluation_setup_threads: 1
   evaluation_worker_threads: 1
   scib_benchmark_n_jobs: 1
+
   scib_enable_bio: true
   scib_enable_batch: true
   trajectory_key: trajectory
   trajectory_n_neighbors: 15
   trajectory_n_dcs: 10
   trajectory_n_permutations: 10
+
   reference_min_cell_coverage: 0.99
   max_missing_reference_cells: 10
-  # Structure metrics (ViScore / R_NX / DistCorr): null = use all cells.
-  distance_correlation_subsample_n: null
+
   structure_n_permutations: 100
+
   umap_n_neighbors: 15
   umap_min_dist: 0.3
   umap_metric: euclidean

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import multiprocessing as mp
 
-from scfm_controlled_manipulations.compute_env import apply_thread_limits
+from scfm_controlled_manipulations.common.compute_env import apply_thread_limits
 
 apply_thread_limits(threads_per_process=1)
 
@@ -16,6 +16,16 @@ from typing import Any
 
 import pandas as pd
 
+from scfm_controlled_manipulations.common.io import (
+    embedding_path,
+    evaluation_cache_dir,
+    evaluation_dir,
+    evaluation_metrics_csv_path,
+    evaluation_structure_nulls_parquet_path,
+    intervention_id,
+    manipulation_path,
+    manipulations_dir,
+)
 from scfm_controlled_manipulations.evaluation.context import load_dataset_context
 from scfm_controlled_manipulations.evaluation.worker import (
     InterventionTask,
@@ -28,17 +38,7 @@ from scfm_controlled_manipulations.evaluation.worker import (
     worker_initializer_spawn,
     write_worker_bootstrap,
 )
-from scfm_controlled_manipulations.io import (
-    embedding_path,
-    evaluation_cache_dir,
-    evaluation_dir,
-    evaluation_metrics_csv_path,
-    evaluation_structure_nulls_parquet_path,
-    intervention_id,
-    manipulation_path,
-    manipulations_dir,
-)
-from scfm_controlled_manipulations.sweep_config import (
+from scfm_controlled_manipulations.interventions.sweep import (
     expand_intervention_specs,
     reference_intervention_id,
 )
@@ -53,12 +53,10 @@ DEFAULT_EVALUATION: dict[str, Any] = {
     "batch_col": "batch",
     "dataset_id": None,
     "evaluation_workers": 1,
-    "evaluation_setup_threads": 1,
     "evaluation_worker_threads": 1,
     "scib_benchmark_n_jobs": 1,
     "scib_enable_bio": True,
     "scib_enable_batch": True,
-    "distance_correlation_subsample_n": None,
     "trajectory_key": "trajectory",
     "trajectory_n_neighbors": 15,
     "trajectory_n_dcs": 10,
@@ -74,13 +72,6 @@ DEFAULT_EVALUATION: dict[str, Any] = {
     "umap_procrustes_align": True,
     "umap_workers": 6,
 }
-
-
-def _require_positive_int_list(values: Any, *, key: str) -> list[int]:
-    out = [int(v) for v in values]
-    if not out or any(v <= 0 for v in out):
-        raise ValueError(f"evaluation.{key} must be a non-empty list of positive integers")
-    return out
 
 
 def _require_positive_float_list(values: Any, *, key: str) -> list[float]:
@@ -106,9 +97,6 @@ def validate_evaluation_config(ev: dict[str, Any]) -> dict[str, Any]:
     validated["distance_metrics"] = distance_metrics
 
     validated["evaluation_workers"] = max(1, int(validated["evaluation_workers"]))
-    validated["evaluation_setup_threads"] = max(
-        1, int(validated.get("evaluation_setup_threads", 1))
-    )
     validated["evaluation_worker_threads"] = max(
         1, int(validated.get("evaluation_worker_threads", 1))
     )
@@ -126,7 +114,7 @@ def validate_evaluation_config(ev: dict[str, Any]) -> dict[str, Any]:
     if trajectory_n_permutations < 0:
         raise ValueError("evaluation.trajectory_n_permutations must be >= 0")
     validated["trajectory_n_permutations"] = trajectory_n_permutations
-    structure_n_permutations = int(validated.get("structure_n_permutations", 1000))
+    structure_n_permutations = int(validated.get("structure_n_permutations", 100))
     if structure_n_permutations < 0:
         raise ValueError("evaluation.structure_n_permutations must be >= 0")
     validated["structure_n_permutations"] = structure_n_permutations
@@ -138,15 +126,6 @@ def validate_evaluation_config(ev: dict[str, Any]) -> dict[str, Any]:
     if max_missing_cells < 0:
         raise ValueError("evaluation.max_missing_reference_cells must be >= 0")
     validated["max_missing_reference_cells"] = max_missing_cells
-    # null => all cells for structure metrics.
-    dist_corr_sub = validated.get("distance_correlation_subsample_n")
-    if dist_corr_sub is None:
-        validated["distance_correlation_subsample_n"] = None
-    else:
-        dist_corr_sub = int(dist_corr_sub)
-        if dist_corr_sub <= 0:
-            raise ValueError("evaluation.distance_correlation_subsample_n must be > 0 or null")
-        validated["distance_correlation_subsample_n"] = dist_corr_sub
 
     validated["umap_n_neighbors"] = max(1, int(validated.get("umap_n_neighbors", 15)))
     umap_min_dist = float(validated.get("umap_min_dist", 0.3))
@@ -197,9 +176,9 @@ def _planned_interventions(
     manip_dir: Path,
     embeddings_root: Path,
     model: str,
-) -> list[tuple[str, str, dict[str, Any]]]:
-    """Interventions with on-disk manipulated raw data and an embedding for ``model``."""
-    planned: list[tuple[str, str, dict[str, Any]]] = []
+) -> list[tuple[str, str]]:
+    """Interventions that have both a manipulated AnnData and an embedding for ``model``."""
+    planned: list[tuple[str, str]] = []
     for spec in specs:
         name = str(spec["name"])
         kwargs = dict(spec.get("kwargs") or {})
@@ -209,7 +188,7 @@ def _planned_interventions(
         if not manipulation_path(results_dir, iid, manip_dir).is_file():
             continue
         if embedding_path(embeddings_root, model, iid).is_file():
-            planned.append((name, iid, spec))
+            planned.append((name, iid))
     return planned
 
 
@@ -260,7 +239,6 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
     dataset_id = _dataset_id(cfg, ev)
     cache_path = evaluation_cache_dir(results_dir)
     evaluation_workers = max(1, int(ev.get("evaluation_workers", 1)))
-    evaluation_setup_threads = max(1, int(ev.get("evaluation_setup_threads", 1)))
     evaluation_worker_threads = max(1, int(ev.get("evaluation_worker_threads", 1)))
 
     evaluation_dir(results_dir).mkdir(parents=True, exist_ok=True)
@@ -269,8 +247,6 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
     leiden_k = int(ev["leiden_k"])
     distance_metrics = list(ev["distance_metrics"])
     leiden_resolutions = [float(x) for x in ev["leiden_resolutions"]]
-    _dist_corr_raw = ev.get("distance_correlation_subsample_n")
-    distance_correlation_subsample_n = None if _dist_corr_raw is None else int(_dist_corr_raw)
     structure_n_permutations = int(ev["structure_n_permutations"])
     min_cell_coverage = float(ev["reference_min_cell_coverage"])
     max_missing_cells = int(ev["max_missing_reference_cells"])
@@ -310,9 +286,8 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
         mp_method,
     )
     logger.info(
-        "Thread budget: setup_threads=%d worker_threads=%d process_workers=%d (spawn). "
+        "Thread budget: worker_threads=%d process_workers=%d (spawn). "
         "Workers load a pre-built bootstrap snapshot when using a process pool.",
-        evaluation_setup_threads,
         evaluation_worker_threads,
         evaluation_workers,
     )
@@ -322,7 +297,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
     dataset_ctx = load_dataset_context(results_dir, manip_dir)
     logger.info(
         "Reference obs loaded: n_cells=%d (%.1fs)",
-        dataset_ctx.n_cells,
+        len(dataset_ctx.obs),
         time.perf_counter() - t0,
     )
 
@@ -359,7 +334,7 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                 InterventionTask(
                     int_index=idx, name=name, intervention_id=iid, n_planned=n_planned
                 )
-                for idx, (name, iid, _spec) in enumerate(planned, start=1)
+                for idx, (name, iid) in enumerate(planned, start=1)
             ]
             frames: list[pd.DataFrame] = []
             null_frames: list[pd.DataFrame] = []
@@ -382,7 +357,6 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
             t0 = time.perf_counter()
             shared = build_shared_context(
                 dataset_ctx=dataset_ctx,
-                results_dir=results_dir,
                 embeddings_root=embeddings_root,
                 model=model,
                 ref_id=ref_id,
@@ -392,7 +366,6 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                 distance_metrics=distance_metrics,
                 leiden_resolutions=leiden_resolutions,
                 cache_path=cache_path,
-                distance_correlation_subsample_n=distance_correlation_subsample_n,
                 structure_n_permutations=structure_n_permutations,
                 min_cell_coverage=min_cell_coverage,
                 max_missing_cells=max_missing_cells,
@@ -413,7 +386,6 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                     leiden_k=leiden_k,
                     distance_metrics=distance_metrics,
                     leiden_resolutions=leiden_resolutions,
-                    distance_correlation_subsample_n=distance_correlation_subsample_n,
                 )
                 bootstrap_path = worker_bootstrap_path(
                     cache_path, model=model, fingerprint=fingerprint
@@ -462,7 +434,6 @@ def run_evaluate(cfg: dict[str, Any]) -> None:
                     distance_metrics=distance_metrics,
                     leiden_resolutions=leiden_resolutions,
                     cache_path=str(cache_path),
-                    distance_correlation_subsample_n=distance_correlation_subsample_n,
                     structure_n_permutations=structure_n_permutations,
                     min_cell_coverage=min_cell_coverage,
                     max_missing_cells=max_missing_cells,

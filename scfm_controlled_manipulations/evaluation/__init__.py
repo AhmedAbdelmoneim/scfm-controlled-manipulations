@@ -1,4 +1,4 @@
-"""Paired latent / raw structure evaluation (reference vs manipulation)."""
+"""Paired embedding evaluation: each manipulation vs its reference."""
 
 from scfm_controlled_manipulations.evaluation.run import run_evaluate
 

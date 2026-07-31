@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scfm_controlled_manipulations.compute_env import apply_thread_limits
+from scfm_controlled_manipulations.common.compute_env import apply_thread_limits
 
 apply_thread_limits(threads_per_process=1)
 
@@ -21,6 +21,14 @@ from scipy.linalg import orthogonal_procrustes
 from sklearn.decomposition import PCA
 import umap
 
+from scfm_controlled_manipulations.common.io import (
+    embedding_path,
+    intervention_id,
+    list_manipulation_ids,
+    manipulations_dir,
+    umap_coords_parquet_path,
+    umap_dir,
+)
 from scfm_controlled_manipulations.evaluation.context import (
     DatasetEvaluateContext,
     ModelEvaluateContext,
@@ -32,15 +40,7 @@ from scfm_controlled_manipulations.evaluation.run import (
     _dataset_id,
     merge_evaluation_config,
 )
-from scfm_controlled_manipulations.io import (
-    embedding_path,
-    intervention_id,
-    list_manipulation_ids,
-    manipulations_dir,
-    umap_coords_parquet_path,
-    umap_dir,
-)
-from scfm_controlled_manipulations.sweep_config import (
+from scfm_controlled_manipulations.interventions.sweep import (
     expand_intervention_specs,
     reference_intervention_id,
 )
@@ -98,7 +98,12 @@ def infer_intervention_name(intervention_id_str: str, name_map: dict[str, str]) 
 
 
 def procrustes_align(emb_man: np.ndarray, emb_ref: np.ndarray) -> np.ndarray:
-    """Rotate/reflect ``emb_man`` onto ``emb_ref`` via orthogonal Procrustes."""
+    """Rotate/reflect ``emb_man`` onto ``emb_ref`` via centered orthogonal Procrustes.
+
+    ``scipy.linalg.orthogonal_procrustes`` has no translation term, so both clouds
+    are centered before solving for ``R``. The result is returned in the reference
+    frame (centered man rotated, then shifted by the reference centroid).
+    """
     if emb_man.shape != emb_ref.shape:
         raise ValueError(
             f"Procrustes requires matching shapes; got man={emb_man.shape} ref={emb_ref.shape}"
@@ -107,8 +112,10 @@ def procrustes_align(emb_man: np.ndarray, emb_ref: np.ndarray) -> np.ndarray:
         return np.asarray(emb_man, dtype=np.float64)
     man = np.asarray(emb_man, dtype=np.float64)
     ref = np.asarray(emb_ref, dtype=np.float64)
-    rotation, _ = orthogonal_procrustes(man, ref)
-    return man @ rotation
+    man_mean = man.mean(axis=0)
+    ref_mean = ref.mean(axis=0)
+    rotation, _ = orthogonal_procrustes(man - man_mean, ref - ref_mean)
+    return (man - man_mean) @ rotation + ref_mean
 
 
 def fit_reference_umap(
@@ -213,7 +220,6 @@ def compute_model_umap_frames(
     *,
     dataset_ctx: DatasetEvaluateContext,
     model_ctx: ModelEvaluateContext,
-    results_dir: Path,
     embeddings_root: Path,
     model: str,
     ref_id: str,
@@ -271,7 +277,6 @@ def compute_model_umap_frames(
             bundle = load_intervention_bundle(
                 dataset_ctx=dataset_ctx,
                 model_ctx=model_ctx,
-                results_dir=results_dir,
                 embeddings_root=embeddings_root,
                 model=model,
                 intervention_id=iid,
@@ -356,7 +361,6 @@ def _run_umap_one_model(payload: dict[str, Any]) -> tuple[str, Path | None, str]
     df = compute_model_umap_frames(
         dataset_ctx=dataset_ctx,
         model_ctx=model_ctx,
-        results_dir=results_dir,
         embeddings_root=embeddings_root,
         model=model,
         ref_id=ref_id,

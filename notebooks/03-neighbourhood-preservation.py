@@ -1,40 +1,15 @@
 import marimo
 
-__generated_with = "0.23.9"
+__generated_with = "0.23.5"
 app = marimo.App(width="medium")
 
 
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    # Models in depth
+    # Neighbourhood preservation
 
-    Apply the **PCA-calibrated yardstick** from `7.1-pca-in-depth` across **all**
-    structure metrics — not Local RNX alone — for foundation models + PCA.
-
-    **Principle:** every summary heatmap is paired with the underlying scatter /
-    correlation grid (metric × manipulation, or model × manipulation).
-
-    **Metrics:** Local RNX & Global RNX (primary; nulls ≈ 0), DistCorr & Leiden ARI
-    (secondary; DistCorr null floors soft). Scores: `(obs − null μ) / (1 − null μ)`.
-
-    0. Spaghetti (all metrics) + bare multi-model SVG
-    0a. Per-model spaghetti — raw obs + per-dataset null μ (non-PCA)
-    0b. Within-dataset ranks (bare SVG)
-    0c. Performance by technology
-    1. Null floors (per-model dataset violins + compact summaries)
-    2. Gene dropout leaderboard — mild vs harsh + scConcept sweep;
-       gene dropout vs downsampling and vs Poisson resampling (avg + harsh,
-       paired boxes + paired differences)
-    3. Assay modality (dense grids)
-    4. Descriptor associations (geo, depth, n cell types)
-    5. Metric gaps — (Global − Local) and (DistCorr − Local)
-    6. Geneformer hypothesis — within-type collapse vs between-type separation
-    7. UMAP vignettes — per-dataset grids (models × extremes)
-
-    **RNX curves:** see `7.3-RNX-indepth` (full $R_{NX}(u)$ + k-band endpoints).
-
-    Data: `6.3-analysis` + `7.1` geo/profile caches; curated `data/test-datasets.csv`.
+    Null-corrected structure metrics across models and manipulations.
     """)
     return
 
@@ -50,8 +25,7 @@ def _(mo):
 @app.cell
 def _():
     import warnings
-    import os
-from pathlib import Path
+    from pathlib import Path
 
     import marimo as mo
     import matplotlib.pyplot as plt
@@ -59,48 +33,36 @@ from pathlib import Path
     import pandas as pd
     import yaml
     from scipy import stats
-    from scfm_controlled_manipulations.dataset_labels import assign_dataset_labels
-    from scfm_controlled_manipulations.io import (
+    from scfm_controlled_manipulations.common.io import (
         evaluation_structure_nulls_parquet_path,
         intervention_id as make_intervention_id,
     )
-    from scfm_controlled_manipulations.sweep_config import expand_intervention_specs
+    from scfm_controlled_manipulations.common.notebook_env import (
+        analysis_root,
+        curated_datasets_path,
+        default_config_path,
+        load_notebook_env,
+        man_emb_root,
+        umap_root,
+    )
+    from scfm_controlled_manipulations.interventions.sweep import expand_intervention_specs
 
     warnings.filterwarnings("ignore", category=FutureWarning)
 
-    def _repo_root():
-        try:
-            return Path(__file__).resolve().parents[1]
-        except NameError:
-            # Jupyter / ipynb: walk up from cwd until data/test-datasets.csv exists
-            _cwd = Path.cwd().resolve()
-            for _candidate in (_cwd, *_cwd.parents):
-                if (_candidate / "data" / "test-datasets.csv").is_file():
-                    return _candidate
-            return _cwd
+    def load_curated_datasets(path: Path) -> pd.DataFrame:
+        """Load ``test-datasets.csv`` with ``dataset`` / ``dataset_label`` columns."""
+        frame = pd.read_csv(path).rename(columns={"Dataset Name": "dataset"})
+        frame["dataset_label"] = frame["Friendly Name"].astype(str).str.strip()
+        return frame
 
-    REPO_ROOT = _repo_root()
-    CURATED_DATASETS_PATH = REPO_ROOT / "data" / "test-datasets.csv"
-    DEFAULT_CONFIG_PATH = REPO_ROOT / "configs" / "default.yaml"
-    VAULT_ROOT = Path(
-        os.environ.get(
-            "SCFM_VAULT_ROOT",
-            "/vault/amoneim/scfm-controlled-manipulations",
-        )
-    )
-    ANALYSIS_ROOT = Path(
-        os.environ.get("SCFM_ANALYSIS_ROOT", str(VAULT_ROOT / "6.2-analysis"))
-    )
+    REPO_ROOT = load_notebook_env()
+    CURATED_DATASETS_PATH = curated_datasets_path()
+    DEFAULT_CONFIG_PATH = default_config_path()
+    ANALYSIS_ROOT = analysis_root()
     # Matched ref + man cell sets (source of cell-type labels for the UMAP grid)
-    MAN_EMB_ROOT = Path(
-        os.environ.get(
-            "SCFM_MAN_EMB_ROOT", str(VAULT_ROOT / "5.2-manipulation-embeddings")
-        )
-    )
+    MAN_EMB_ROOT = man_emb_root()
     # Precomputed reference-fit UMAP coordinates (ref + all manips, procrustes-aligned)
-    UMAP_COORDS_ROOT = Path(
-        os.environ.get("SCFM_UMAP_ROOT", str(VAULT_ROOT / "6-analysis"))
-    )
+    UMAP_COORDS_ROOT = umap_root()
     GEO_RATIO_CACHE_PATH = REPO_ROOT / "notebooks" / "dataset_geo_eucl_ratio.csv"
     DATASET_PROFILE_CACHE_PATH = REPO_ROOT / "notebooks" / "dataset_pca_profile.csv"
     # §7 UMAP grid reads saved coords; flip off to skip the panel entirely.
@@ -286,16 +248,14 @@ from pathlib import Path
         UMAP_COORDS_ROOT,
         apply_metric_ylim,
         apply_y_grid,
-        assign_dataset_labels,
         evaluation_structure_nulls_parquet_path,
         expand_intervention_specs,
-        fmt,
+        load_curated_datasets,
         make_intervention_id,
         mo,
         np,
         pd,
         plt,
-        short_label,
         stats,
         tech_group,
         yaml,
@@ -313,16 +273,16 @@ def _(
     MODELS,
     MODEL_DISPLAY_NAMES,
     PARAM_KEYS,
-    assign_dataset_labels,
     evaluation_structure_nulls_parquet_path,
     expand_intervention_specs,
+    load_curated_datasets,
     make_intervention_id,
     np,
     pd,
     tech_group,
     yaml,
 ):
-    _curated = assign_dataset_labels(pd.read_csv(CURATED_DATASETS_PATH))
+    _curated = load_curated_datasets(CURATED_DATASETS_PATH)
     _meta = _curated[
         ["dataset", "dataset_label", "Technology", "n_cell_types", "Meta origin"]
     ].drop_duplicates("dataset")
@@ -488,17 +448,45 @@ def _(
         )
     ]
 
-    _geo = pd.read_csv(GEO_RATIO_CACHE_PATH).drop_duplicates("dataset")
-    _prof = pd.read_csv(DATASET_PROFILE_CACHE_PATH).drop_duplicates("dataset")
+    _geo = (
+        pd.read_csv(GEO_RATIO_CACHE_PATH).drop_duplicates("dataset")
+        if GEO_RATIO_CACHE_PATH.is_file()
+        else pd.DataFrame(columns=["dataset", "geo_eucl_ratio"])
+    )
+    _prof = (
+        pd.read_csv(DATASET_PROFILE_CACHE_PATH).drop_duplicates("dataset")
+        if DATASET_PROFILE_CACHE_PATH.is_file()
+        else pd.DataFrame(
+            columns=[
+                "dataset",
+                "mean_total_counts",
+                "mean_genes_detected",
+                "n_genes",
+            ]
+        )
+    )
+    if _geo.empty or _prof.empty:
+        import warnings as _warnings
+
+        _warnings.warn(
+            "Missing dataset descriptor caches "
+            f"(geo={GEO_RATIO_CACHE_PATH.is_file()}, profile={DATASET_PROFILE_CACHE_PATH.is_file()}). "
+            "Descriptor association panels will be incomplete until caches are regenerated.",
+            stacklevel=1,
+        )
     long = long.merge(
         _geo[["dataset", "geo_eucl_ratio"]], on="dataset", how="left"
     ).merge(
         _prof[
             [
-                "dataset",
-                "mean_total_counts",
-                "mean_genes_detected",
-                "n_genes",
+                c
+                for c in (
+                    "dataset",
+                    "mean_total_counts",
+                    "mean_genes_detected",
+                    "n_genes",
+                )
+                if c in _prof.columns
             ]
         ],
         on="dataset",
@@ -539,7 +527,7 @@ def _(
     # Sweep-mean shift summary (aligned with avg grain)
     shift_avg = pd.DataFrame()
     n_curated = len(_curated_names)
-    return avg, long, shift_avg
+    return avg, long
 
 
 @app.cell
@@ -923,10 +911,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 0. Spaghetti — all metrics
+    ## Spaghetti — all metrics
 
-    Cohort mean ± SD of null-corrected scores vs manipulation strength.
-    One panel row per metric; models overlaid.
+    Cohort mean ± SD vs manipulation strength.
     """)
     return
 
@@ -1094,11 +1081,7 @@ def _(
         fig_sp,
         mo.md(
             r"""
-            ### Cross-model means at each param
-
-            For each panel: first average null-corr across datasets within each model
-            (same as the plotted lines), then average those model means. One row per
-            metric × manipulation × param.
+            ### Cross-model means
             """
         ),
     ]
@@ -1123,10 +1106,7 @@ def _(
     _panel_blocks.append(
         mo.md(
             r"""
-            ### Per-model means at each param
-
-            Same within-model cohort means as the plotted lines (mean ± SD across
-            datasets). Wide table: rows = param, columns = models.
+            ### Per-model means
             """
         )
     )
@@ -1372,17 +1352,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Per-model spaghetti — raw obs + per-dataset null μ
+    ### Per-model spaghetti
 
-    Same layout as PCA in `7.1`: for each non-PCA model, a metrics × manipulations
-    grid with
-
-    - light-gray lines = per-dataset null μ
-    - coloured lines = per-dataset observed score (`obs`)
-    - bold line + band = cohort mean ± SD
-
-    PCA is covered in `7.1-pca-in-depth`; this section is the yardstick applied to
-    the remaining models.
+    Per-dataset obs vs null μ; bold = cohort mean.
     """)
     return
 
@@ -1819,23 +1791,14 @@ def _(
     _ = (rank_bare_svg, rank_bare_alt_svg)
     mo.vstack(
         [
-            mo.md("**Original metric palette** (same Tableau hues as models)"),
+            mo.md("**Original metric palette**"),
             fig_rank,
             fig_rank_bare,
-            mo.md(
-                "**Alt metric palette** (ColorBrewer Dark2 — teal / orange / "
-                "purple / magenta; distinct from model colors)"
-            ),
+            mo.md("**Alt metric palette**"),
             fig_rank_alt,
             fig_rank_bare_alt,
-            mo.md(
-                "### Point values (mean within-dataset rank ± SD across datasets)\n\n"
-                "Rows = models; columns = metrics. Lower = better. "
-                "Matches the `pointplot` points above (`errorbar='sd'`)."
-            ),
-            mo.md(
-                "**Mean rank** (last column = mean of the per-metric mean ranks)"
-            ),
+            mo.md("### Rank point values"),
+            mo.md("**Mean rank**"),
             rank_point_wide,
             mo.md("**SD of rank**"),
             rank_point_sd_wide,
@@ -1849,8 +1812,7 @@ def _(mo):
     mo.md(r"""
     ### Performance by technology
 
-    Null-corrected score (mean across manipulations, then mean ± SD across datasets)
-    for each model within each assay group.
+    Null-corrected scores by assay group.
     """)
     return
 
@@ -2116,15 +2078,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 1. Null floors — per-model dataset violins
+    ## Null floors
 
-    Same layout as PCA (`7.1`): **rows = metrics, columns = manipulations, x = dataset**.
-    Each violin is the pooled permutation-null draws for that dataset under the
-    manipulation (all strengths / Leiden variants concatenated).
-
-    One grid per model (shared dataset order) so you can see whether high-null atlases
-    are model-specific or shared. Below: compact top-floor rankings and median
-    null summaries across models.
+    Permutation-null distributions by dataset × manipulation.
     """)
     return
 
@@ -2299,14 +2255,9 @@ def _():
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 2. Gene dropout — model leaderboard (mild vs harsh)
+    ## Gene dropout leaderboard
 
-    Zoom on **gene dropout** alone: per-model **Local RNX** and **Global RNX**
-    (null-corrected, averaged over datasets) at the **mildest** (dropout=0.1) and
-    **harshest** (dropout=0.6) parameter — shown both as the **absolute score**
-    and as a **rank** (1 = best). scFoundation leads under mild thinning, but
-    **scConcept is the most robust to harsh dropout**, climbing to **rank 1** at
-    dropout=0.6 for both Local and Global RNX.
+    Mild vs harsh Local/Global RNX by model.
     """)
     return
 
@@ -2452,11 +2403,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### scConcept under gene dropout — curves + rank bumps
+    ### scConcept under gene dropout
 
-    Mean null-corrected score vs dropout rate (top), and within-parameter model
-    ranks (bottom; 1 = best). **scConcept** is drawn thicker so the climb to
-    rank 1 at harsh dropout is easy to track.
+    Score curves and within-parameter ranks.
     """)
     return
 
@@ -2650,10 +2599,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Harsh gene dropout — distribution across datasets
-
-    Each point is one dataset at dropout 0.6. Boxes show the interquartile range
-    and median; diamonds show cross-dataset means. scConcept is outlined.
+    ### Harsh gene dropout — by dataset
     """)
     return
 
@@ -2791,12 +2737,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Downsampling vs gene dropout — paired boxes
-
-    For each model, two boxes side by side: **downsampling** and **gene dropout**
-    (all four metrics). Top figure = score averaged across strengths; bottom =
-    harshest setting (lowest downsample fraction / highest dropout rate). Then
-    paired differences (gene dropout − downsampling) per dataset, boxed by model.
+    ### Downsampling vs gene dropout
     """)
     return
 
@@ -3119,11 +3060,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Poisson resampling vs gene dropout — paired boxes
-
-    Same layout as above with **Poisson resampling** as the count-noise baseline:
-    strength-averaged and harshest setting (most Poisson iterations / highest
-    dropout rate), plus paired differences (gene dropout − Poisson resampling).
+    ### Poisson resampling vs gene dropout
     """)
     return
 
@@ -3432,11 +3369,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Publication figure — Global RNX, Poisson resampling vs gene dropout (harshest)
-
-    Single panel at 9 cm (75% of the 12 cm models width) with Arial 6 pt ticks.
-    Full (labelled) and bare versions; the bare version is exported to
-    `figures/models-in-depth/`.
+    ### Publication figure — Poisson vs gene dropout
     """)
     return
 
@@ -3888,10 +3821,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 4. Descriptor associations — heatmap + scatter grids
+    ## Descriptor associations
 
-    Spearman ρ of score vs **geo/Euclidean**, **read depth**, and **n cell types**
-    (models × manips), backed by metric × manipulation scatter grids for focus models.
+    Score vs geo, depth, and n cell types.
     """)
     return
 
@@ -3951,11 +3883,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Score vs geo / Euclidean — forest plot (Spearman)
-
-    Compact alternative to the per-metric heatmaps: one row per model (ordered by
-    mean ρ), four points per model coloured by manipulation, faceted horizontally
-    by metric. Vertical line at ρ = 0.
+    ### Score vs geo — Spearman forest
     """)
     return
 
@@ -4092,10 +4020,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Score vs geo / Euclidean — Pearson
-
-    Same models × manips layout as above, but Pearson *r* instead of Spearman ρ
-    against geo/Euclidean ratio — one heatmap per metric.
+    ### Score vs geo — Pearson
     """)
     return
 
@@ -4124,19 +4049,9 @@ def _(CANONICAL_ORDER, avg, corr_heatmap, corr_model_manip, mo):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 5. Metric gaps — Global−Local and DistCorr−Local
+    ## Metric gaps
 
-    **Opener.** For every *dataset × manipulation × strength*, compute
-    **ΔGL = Global RNX − Local RNX** (null-corrected) and box it **per model**.
-    A second block averages Local / Global across strengths first (one point per
-    dataset × manip). Positive ⇒ global skeleton outruns neighborhoods; negative
-    ⇒ the reverse; dashed zero = the two agree.
-
-    Then the deeper sweep-mean view:
-
-    - **ΔGL** and **ΔDL = DistCorr − Local RNX** (DistCorr floors make ΔDL diagnostic)
-    - Heatmaps of mean gaps, underlying strips, Local vs Global / DistCorr scatters,
-      and gap vs geo / n_types
+    ΔGL = Global−Local; ΔDL = DistCorr−Local (null-corrected).
     """)
     return
 
@@ -4145,13 +4060,6 @@ def _(mo):
 def _(mo):
     mo.md(r"""
     ### ΔGL per model
-
-    **Top:** one observation per *dataset × manip × strength*.
-    **Bottom:** strengths averaged first → one observation per *dataset × manip*.
-
-    Box = IQR with median line, white diamond = mean, whiskers 1.5×IQR.
-    Jittered points are the underlying values. Each block has a pooled figure
-    then a split-by-manipulation row.
     """)
     return
 
@@ -4365,13 +4273,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Publication figure — ΔGL per model (strengths averaged)
-
-    Single panel at 7.5 cm × 4 cm with Arial 6 pt ticks. One box per model over
-    *dataset × manip* observations (Local / Global RNX averaged across strengths
-    first). Full (labelled) and bare versions; the bare version is exported to
-    `figures/models-in-depth/`. Geneformer keeps its model colour with a red
-    outline / background band.
+    ### Publication figure — ΔGL per model
     """)
     return
 
@@ -4558,10 +4460,7 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ### Sweep-mean gaps — heatmaps and associations
-
-    Below collapses strengths into a per-dataset / model / manipulation mean, then
-    adds DistCorr−Local (ΔDL) and the association views.
+    ### Sweep-mean gaps
     """)
     return
 
@@ -4578,12 +4477,10 @@ def _(
     apply_y_grid,
     avg,
     corr_heatmap,
-    fmt,
     mo,
     np,
     pd,
     plt,
-    short_label,
     stats,
 ):
     _piv = avg.pivot_table(
@@ -4741,7 +4638,7 @@ def _(
 
     # Gap vs geo / n_types under DS and SM — focus models
     _FOCUS = ("pca", "scfoundation", "geneformer", "scgpt")
-    _blocks.append(mo.md("### What drives the gaps? (geo, n_types)"))
+    _blocks.append(mo.md("### Gaps vs geo / n cell types"))
     fig_dr, _axes_dr = plt.subplots(2, 4, figsize=(12.5, 6.0), sharey="row")
     for _ri, (_gcol, _glab) in enumerate(
         [("gap_GL", "Δ Global−Local"), ("gap_DL", "Δ DistCorr−Local")]
@@ -4894,54 +4791,6 @@ def _(
                 )
             )
 
-    # Callouts from numbers
-    _gl_ds = gaps[gaps["intervention_name"].eq("downsample")].groupby(
-        "model_display"
-    )["gap_GL"].mean()
-    _dl_ds = gaps[gaps["intervention_name"].eq("downsample")].groupby(
-        "model_display"
-    )["gap_DL"].mean()
-    _gl_sm = gaps[gaps["intervention_name"].eq("local_smoothing")].groupby(
-        "model_display"
-    )["gap_GL"].mean()
-    _lines = []
-    for _model in MODELS:
-        _md = MODEL_DISPLAY_NAMES[_model]
-        _lines.append(
-            f"- **{_md}**: DS ΔGL≈{fmt(_gl_ds.get(_md, float('nan')))}, "
-            f"ΔDL≈{fmt(_dl_ds.get(_md, float('nan')))}; "
-            f"SM ΔGL≈{fmt(_gl_sm.get(_md, float('nan')))}"
-        )
-    # Datasets with extreme positive DistCorr-Local under DS for Geneformer
-    _gf_dl = gaps[
-        gaps["model"].eq("geneformer")
-        & gaps["intervention_name"].eq("downsample")
-    ].nlargest(5, "gap_DL")
-    _gf_txt = ", ".join(
-        f"{short_label(_r.dataset_label, 18)} (ΔDL={_r.gap_DL:.2f})"
-        for _r in _gf_dl.itertuples()
-    )
-
-    _blocks.append(
-        mo.md(
-            f"""
-    ### Reading the gaps
-
-    - **ΔGL ≈ 0** ⇒ Local and Global RNX tell the same story. Systematic
-      **ΔGL > 0** means global skeleton survives while neighborhoods degrade (or
-      Local is the stricter score); **ΔGL < 0** is the reverse.
-    - **ΔDL** should be read with DistCorr null floors in mind: large positive gaps
-      often flag soft globals / homogeneous atlases where DistCorr is inflated
-      relative to Local RNX — not a free win for the model.
-    - Cohort means:
-    """
-            + "\n".join(_lines)
-            + f"""
-
-    - Geneformer’s largest DS DistCorr−Local gaps: {_gf_txt}.
-    """
-        )
-    )
     mo.vstack(_blocks)
     return
 
@@ -4949,39 +4798,9 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## 6. Embedding shift / collapse diagnostics
+    ## UMAP vignettes
 
-    Removed from the publish evaluation path (not used in the paper figures).
-    Per-cell neighbourhood preservation for Geneformer is covered in
-    `04-rnx-scale-dependence.py`.
-    """)
-    return
-
-
-
-@app.cell(hide_code=True)
-def _(mo):
-    mo.md(r"""
-    ## 7. UMAP vignettes — per-dataset grids (models × extremes)
-
-    Precomputed UMAPs from `6-analysis/<ds>/umap/` (reference-fit + Procrustes-
-    aligned transform). **One figure per dataset**; **rows = models**,
-    **columns = reference + mildest / harshest** for each manipulation
-    (downsample, gene dropout, Poisson resampling, local smoothing).
-
-    Shared axes within a row (same model frame). Each manipulated panel is
-    annotated with null-corrected **Local / Global RNX** for that
-    model × dataset × intervention (reference has no structure score — those
-    metrics are man-vs-ref). Only datasets with coords on disk are plotted.
-
-    Dataset picks (from mildest-downsample $R_{NX}(k_{\min})$):
-
-    - **Dendritic cells** — plate; Geneformer $k_{\min}\!\approx\!0$ vs PCA ≈ 1
-    - **Pancreas** — 13 types; Geneformer still lags under mild thinning
-    - **Cell lines** — 2-type 10x; clean visual of type mixing under GF
-    - **Immune (all human)** — many types; GF more competitive baseline
-    - **Brain (D04)** — GF relatively strong Local; contrast to plate collapse
-    - **spatialLIBD 151669** / **EMT** — shown once their coords finish
+    Models × reference / mild / harsh extremes; Local/Global RNX overlays.
     """)
     return
 
@@ -5377,23 +5196,10 @@ def _(
                 fig_u.tight_layout()
                 _blocks.append(fig_u)
 
-            _note = (
-                "Each figure is one dataset. **Rows = models** (PCA, scGPT, "
-                "Geneformer, scFoundation, SCimilarity, scConcept); "
-                "**columns = reference**, then mildest and harshest "
-                "for Downsampling (DS), Gene Dropout (GD), Poisson Resampling (PR), "
-                "and Local Smoothing (SM). Axes shared within a row. Overlay "
-                "**L** / **G** are null-corrected Local / Global RNX for that "
-                "panel’s intervention (reference has none — structure metrics are "
-                "man-vs-ref)."
-            )
             if _missing:
-                _note += (
-                    "\n\n_Pending coords (not yet on disk):_ "
-                    + ", ".join(_missing)
-                    + "."
+                _blocks.append(
+                    mo.md("_Pending coords:_ " + ", ".join(_missing) + ".")
                 )
-            _blocks.append(mo.md(_note))
             _out = mo.vstack(_blocks)
 
     _out

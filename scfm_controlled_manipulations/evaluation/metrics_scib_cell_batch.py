@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
-from functools import partial
 import logging
 from typing import Any
 import warnings
@@ -11,9 +9,7 @@ import warnings
 import anndata as ad
 import numpy as np
 import pandas as pd
-import scib_metrics
 from scib_metrics.benchmark import BatchCorrection, Benchmarker, BioConservation
-from scib_metrics.benchmark._core import _METRIC_TYPE, MetricAnnDataAPI
 
 from scfm_controlled_manipulations.evaluation.data import _as_dense_embedding
 from scfm_controlled_manipulations.evaluation.metrics_common import (
@@ -37,25 +33,17 @@ _METRIC_TYPE_TO_CATEGORY = {
     "Bio conservation": BIO_CATEGORY,
     "Batch correction": BATCH_CATEGORY,
 }
+_EMBEDDING_KEY = "embedding"
+_METRIC_TYPE_ROW = "Metric Type"
 
 
 def _default_bio_conservation() -> BioConservation:
     return BioConservation(
-        isolated_labels=True,
+        isolated_labels=False,
         nmi_ari_cluster_labels_kmeans=False,
         nmi_ari_cluster_labels_leiden=True,
         silhouette_label=True,
         clisi_knn=True,
-    )
-
-
-def _disabled_bio_conservation() -> BioConservation:
-    return BioConservation(
-        isolated_labels=False,
-        nmi_ari_cluster_labels_kmeans=False,
-        nmi_ari_cluster_labels_leiden=False,
-        silhouette_label=False,
-        clisi_knn=False,
     )
 
 
@@ -65,16 +53,6 @@ def _default_batch_correction() -> BatchCorrection:
         ilisi_knn=True,
         kbet_per_label=True,
         graph_connectivity=True,
-        pcr_comparison=False,
-    )
-
-
-def _disabled_batch_correction() -> BatchCorrection:
-    return BatchCorrection(
-        bras=False,
-        ilisi_knn=False,
-        kbet_per_label=False,
-        graph_connectivity=False,
         pcr_comparison=False,
     )
 
@@ -115,20 +93,21 @@ def log_cell_batch_obs_columns(
 
 def _build_adata(
     *,
-    counts: Any,
     embedding: Any,
     obs_df: pd.DataFrame,
     cell_type_col: str,
     batch_col: str,
 ) -> ad.AnnData:
-    x = counts
-    if hasattr(x, "toarray"):
-        x = x.toarray()
-    x = np.asarray(x, dtype=np.float64)
+    """AnnData whose ``X`` and ``obsm[embedding]`` are the same embedding matrix.
+
+    Enabled scIB metrics here operate on the embedding (kNN / clustering). We still set
+    ``X`` because Benchmarker requires an AnnData, and we pass
+    ``pre_integrated_embedding_obsm_key`` so ``prepare()`` does not run PCA on gene counts.
+    """
     emb = _as_dense_embedding(embedding).astype(np.float64, copy=False)
     obs = obs_df[[cell_type_col, batch_col]].copy()
-    adata = ad.AnnData(X=x, obs=obs)
-    adata.obsm["embedding"] = emb
+    adata = ad.AnnData(X=emb, obs=obs)
+    adata.obsm[_EMBEDDING_KEY] = emb
     return adata
 
 
@@ -140,6 +119,7 @@ def _metadata_for_enabled_metrics(
     enable_bio: bool,
     enable_batch: bool,
 ) -> tuple[pd.DataFrame, str | None, str | None, bool, bool]:
+    """Resolve obs keys for Benchmarker (always needs both label and batch columns)."""
     obs = obs_df.copy()
     label_key = cell_type_col if _obs_col_present(obs, cell_type_col) else None
     batch_key = batch_col if _obs_col_present(obs, batch_col) else None
@@ -153,6 +133,8 @@ def _metadata_for_enabled_metrics(
     if not enable_bio and not enable_batch:
         return obs, None, None, False, False
 
+    # Benchmarker requires both keys even when one metric pack is None; fill a constant
+    # dummy for the unused side (that pack is disabled, so metrics never score it).
     if label_key is None:
         label_key = "__scfm_dummy_label"
         obs[label_key] = "all_cells"
@@ -160,54 +142,6 @@ def _metadata_for_enabled_metrics(
         batch_key = "__scfm_dummy_batch"
         obs[batch_key] = "all_batches"
     return obs, label_key, batch_key, enable_bio, enable_batch
-
-
-def _safe_benchmark(bm: Benchmarker) -> pd.DataFrame:
-    """Run Benchmarker metrics, recording NaN for individual metric failures."""
-    if not bm._prepared:
-        bm.prepare()
-    if bm._benchmarked:
-        return bm._results
-
-    for emb_key, ad_emb in bm._emb_adatas.items():
-        for metric_type, metric_collection in bm._metric_collection_dict.items():
-            for metric_name, use_metric_or_kwargs in asdict(metric_collection).items():
-                if not use_metric_or_kwargs:
-                    continue
-                try:
-                    metric_fn = getattr(scib_metrics, metric_name)
-                    if isinstance(use_metric_or_kwargs, dict):
-                        metric_fn = partial(metric_fn, **use_metric_or_kwargs)
-                    metric_value = getattr(MetricAnnDataAPI, metric_name)(ad_emb, metric_fn)
-                    if isinstance(metric_value, dict):
-                        for key, value in metric_value.items():
-                            row_name = f"{metric_name}_{key}"
-                            bm._results.loc[row_name, emb_key] = value
-                            bm._results.loc[row_name, _METRIC_TYPE] = metric_type
-                    else:
-                        bm._results.loc[metric_name, emb_key] = metric_value
-                        bm._results.loc[metric_name, _METRIC_TYPE] = metric_type
-                except Exception as exc:
-                    logger.warning(
-                        "scib_benchmark: %s failed for embedding=%s: %s",
-                        metric_name,
-                        emb_key,
-                        exc,
-                    )
-                    if metric_name in (
-                        "nmi_ari_cluster_labels_leiden",
-                        "nmi_ari_cluster_labels_kmeans",
-                    ):
-                        for suffix in ("nmi", "ari"):
-                            row_name = f"{metric_name}_{suffix}"
-                            bm._results.loc[row_name, emb_key] = float("nan")
-                            bm._results.loc[row_name, _METRIC_TYPE] = metric_type
-                    else:
-                        bm._results.loc[metric_name, emb_key] = float("nan")
-                        bm._results.loc[metric_name, _METRIC_TYPE] = metric_type
-
-    bm._benchmarked = True
-    return bm._results
 
 
 def _benchmarker_to_rows(
@@ -220,18 +154,26 @@ def _benchmarker_to_rows(
     space_label: str,
     seed: int,
     n_cells: int,
-    embedding_key: str = "embedding",
-    extra: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
+    """Flatten ``Benchmarker.get_results()`` into long-form metric rows."""
+    if _METRIC_TYPE_ROW not in results.index:
+        raise ValueError(f"Expected Benchmarker.get_results() frame with {_METRIC_TYPE_ROW!r} row")
+    emb_rows = results.index.difference([_METRIC_TYPE_ROW])
+    if len(emb_rows) != 1:
+        raise ValueError(
+            f"Expected exactly one embedding row in Benchmarker results, got {list(emb_rows)}"
+        )
+    values = results.loc[emb_rows[0]]
+    metric_types = results.loc[_METRIC_TYPE_ROW]
+
     rows: list[dict[str, Any]] = []
-    for metric_name, row in results.iterrows():
-        metric_type = row.get(_METRIC_TYPE)
-        category = _METRIC_TYPE_TO_CATEGORY.get(str(metric_type))
+    for metric_name in results.columns:
+        # Skip aggregate/summary columns (Batch correction / Bio conservation / Total).
+        category = _METRIC_TYPE_TO_CATEGORY.get(str(metric_types[metric_name]))
         if category is None:
             continue
-        value = row.get(embedding_key, float("nan"))
         try:
-            value_f = float(value)
+            value_f = float(values[metric_name])
         except (TypeError, ValueError):
             value_f = float("nan")
         rows.append(
@@ -246,7 +188,6 @@ def _benchmarker_to_rows(
                 summary=scalar_summary(value_f),
                 n_cells=n_cells,
                 seed=seed,
-                extra=extra,
             )
         )
     return rows
@@ -254,7 +195,6 @@ def _benchmarker_to_rows(
 
 def _run_benchmarker_rows(
     *,
-    counts: Any,
     embedding: Any,
     obs_df: pd.DataFrame,
     cell_type_col: str,
@@ -269,12 +209,10 @@ def _run_benchmarker_rows(
     n_jobs: int,
     enable_bio: bool = True,
     enable_batch: bool = True,
-    extra: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     if not enable_bio and not enable_batch:
         return []
     adata = _build_adata(
-        counts=counts,
         embedding=embedding,
         obs_df=obs_df,
         cell_type_col=cell_type_col,
@@ -284,17 +222,15 @@ def _run_benchmarker_rows(
         adata,
         batch_key=batch_col,
         label_key=cell_type_col,
-        embedding_obsm_keys=["embedding"],
-        bio_conservation_metrics=(
-            _default_bio_conservation() if enable_bio else _disabled_bio_conservation()
-        ),
-        batch_correction_metrics=(
-            _default_batch_correction() if enable_batch else _disabled_batch_correction()
-        ),
+        embedding_obsm_keys=[_EMBEDDING_KEY],
+        bio_conservation_metrics=(_default_bio_conservation() if enable_bio else None),
+        batch_correction_metrics=(_default_batch_correction() if enable_batch else None),
+        pre_integrated_embedding_obsm_key=_EMBEDDING_KEY,
         n_jobs=max(1, int(n_jobs)),
         progress_bar=False,
     )
-    results = _safe_benchmark(bm)
+    bm.benchmark()
+    results = bm.get_results(min_max_scale=False, clean_names=False)
     return _benchmarker_to_rows(
         results,
         dataset_id=dataset_id,
@@ -304,13 +240,11 @@ def _run_benchmarker_rows(
         space_label=space_label,
         seed=seed,
         n_cells=n_cells,
-        extra=extra,
     )
 
 
 def compute_cell_batch_reference_rows(
     *,
-    counts: Any,
     mat: Any,
     obs_df: pd.DataFrame,
     space_label: str,
@@ -325,7 +259,6 @@ def compute_cell_batch_reference_rows(
     n_jobs: int = 1,
     enable_bio: bool = True,
     enable_batch: bool = True,
-    extra: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Benchmarker metrics for reference embedding only."""
     (
@@ -353,7 +286,6 @@ def compute_cell_batch_reference_rows(
         metric_enable_batch,
     )
     return _run_benchmarker_rows(
-        counts=counts,
         embedding=mat,
         obs_df=obs_for_metrics,
         cell_type_col=metric_cell_type_col,
@@ -368,5 +300,4 @@ def compute_cell_batch_reference_rows(
         n_jobs=n_jobs,
         enable_bio=metric_enable_bio,
         enable_batch=metric_enable_batch,
-        extra=extra,
     )

@@ -34,18 +34,6 @@ NAN_SUMMARY = DistributionSummary(
     q95=float("nan"),
 )
 
-VALUE_SUMMARY_COLUMNS: tuple[str, ...] = (
-    "value_mean",
-    "value_median",
-    "value_std",
-    "value_min",
-    "value_max",
-    "value_q05",
-    "value_q25",
-    "value_q75",
-    "value_q95",
-)
-
 
 def distribution_summary(values: np.ndarray) -> DistributionSummary:
     """Summarize a 1d per-observation array (mean, median, std, min, max, quantiles)."""
@@ -105,13 +93,18 @@ def make_metric_row(
     intervention_name: str,
     metric_category: str,
     metric_name: str,
-    space: str,
     summary: DistributionSummary,
     n_cells: int,
     seed: int,
+    space: str = "embedding",
     null_value: float = float("nan"),
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Build one metrics CSV row.
+
+    ``space`` defaults to ``\"embedding\"`` (paired manipulation vs reference).
+    Reference-only benchmarks (scIB / trajectory) pass ``space=\"embedding_reference\"``.
+    """
     row: dict[str, Any] = {
         "dataset_id": dataset_id,
         "model": model,
@@ -137,9 +130,6 @@ STRUCTURE_NULL_COLUMNS: tuple[str, ...] = (
     "intervention_name",
     "metric_name",
     "space",
-    "distance_metric",
-    "k",
-    "resolution",
     "null_values",
     "seed",
     "n_permutations",
@@ -154,14 +144,11 @@ def make_structure_null_row(
     intervention_id: str,
     intervention_name: str,
     metric_name: str,
-    space: str,
     null_values: np.ndarray,
     seed: int,
     n_permutations: int,
     n_cells_null: int | None = None,
-    distance_metric: str | None = None,
-    k: int | None = None,
-    resolution: float | None = None,
+    space: str = "embedding",
 ) -> dict[str, Any]:
     """One wide null row: join keys + full permutation draws (float32 list)."""
     values = np.asarray(null_values, dtype=np.float32).ravel()
@@ -174,9 +161,6 @@ def make_structure_null_row(
         "intervention_name": intervention_name,
         "metric_name": metric_name,
         "space": space,
-        "distance_metric": distance_metric,
-        "k": k,
-        "resolution": resolution,
         "null_values": values.tolist(),
         "seed": int(seed),
         "n_permutations": int(n_permutations),

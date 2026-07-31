@@ -51,7 +51,7 @@ with st.expander("Field definitions"):
 - **dataset_id**: technical bundle id
 - **n_cells**: observations in the reference atlas
 - **n_genes**: features in reference
-- **n_cell_types**: unique cell-type labels (from `cell_type`, `celltype`, etc.)
+- **n_cell_types**: unique cell-type labels (from configured `cell_type` column)
 - **n_batches**: unique batch labels (from `batch`, `sample_id`, etc.)
 - **cell_type_column** / **batch_column**: which `obs` columns were matched when exported
         """
