@@ -69,8 +69,7 @@ def require_path(name: str) -> Path:
         exists = path.exists()
     except OSError as exc:
         raise FileNotFoundError(
-            f"{name}={path} is not accessible ({exc}). "
-            "Fix the path or vault mount, then retry."
+            f"{name}={path} is not accessible ({exc}). Fix the path or vault mount, then retry."
         ) from exc
     if not exists:
         raise FileNotFoundError(

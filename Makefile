@@ -77,6 +77,24 @@ precheck:
 manipulate:
 	uv run python -m scfm_controlled_manipulations manipulate --config $(CONFIG)
 
+## Embed manipulations with reference-fit PCA → embeddings_root/pca/pca_*.h5ad
+.PHONY: embed-pca
+embed-pca:
+	uv run python scripts/embed_pca.py --config $(CONFIG)
+
+## End-to-end demo on checked-in dendritic_cells (precheck → manipulate → PCA → evaluate)
+.PHONY: demo
+demo:
+	@mkdir -p demo/out
+	$(MAKE) precheck INPUT=demo/data/dendritic_cells.h5ad OUTPUT=demo/out/dendritic_cells.prepared.h5ad
+	$(MAKE) manipulate CONFIG=demo/demo.yaml
+	$(MAKE) embed-pca CONFIG=demo/demo.yaml
+	$(MAKE) evaluate CONFIG=demo/demo.yaml
+	@test -s demo/out/results/evaluation/pca_metrics.csv || \
+		(echo "ERROR: demo/out/results/evaluation/pca_metrics.csv missing or empty"; exit 1)
+	@echo "Demo OK → demo/out/results/evaluation/pca_metrics.csv"
+	@wc -l demo/out/results/evaluation/pca_metrics.csv
+
 ## Paired structure metrics (embedding vs reference) into results_dir/evaluation
 .PHONY: evaluate
 evaluate:

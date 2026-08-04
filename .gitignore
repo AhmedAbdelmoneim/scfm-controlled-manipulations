@@ -6,6 +6,9 @@
 !/data/dashboard_bundles/**/
 !/data/dashboard_bundles/**
 !/data/test-datasets.csv
+!/data/README.md
+!/data/DATA_AVAILABILITY.md
+!/data/download_recipes.md
 # Mac OS-specific storage files
 .DS_Store
 
@@ -200,6 +203,9 @@ cython_debug/
 # Track only the default config template; experiments/generated/local copies stay private.
 configs/**
 !configs/default.yaml
+
+# Demo pipeline outputs (checked-in input lives under demo/data/)
+demo/out/
 
 # batch run logs
 run_logs/
