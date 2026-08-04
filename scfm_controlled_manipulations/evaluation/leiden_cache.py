@@ -1,4 +1,4 @@
-"""Reuse scanpy neighbor graphs and Leiden labels for identical (matrix, k, metric, resolution)."""
+"""Reuse Leiden labels for identical (matrix, k, metric, resolution, seed)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def scanpy_leiden_kwargs() -> dict[str, Any]:
     }
 
 
-def _leiden_labels_compute(
+def leiden_labels_for_matrix(
     mat: np.ndarray,
     *,
     k: int,
@@ -28,7 +28,7 @@ def _leiden_labels_compute(
     resolution: float,
     seed: int,
 ) -> np.ndarray:
-    """Neighbors + Leiden in the current process (main process only)."""
+    """Neighbors + Leiden in the current process."""
     adata_tmp = ad.AnnData(np.asarray(mat))
     sc.pp.neighbors(
         adata_tmp,
@@ -47,33 +47,9 @@ def _leiden_labels_compute(
     return adata_tmp.obs["leiden_eval"].astype(str).to_numpy()
 
 
-def init_leiden_isolate_pool() -> None:
-    """Backward-compatible no-op; Leiden now runs in the current worker process."""
-    return None
-
-
-def leiden_labels_for_matrix(
-    mat: np.ndarray,
-    *,
-    k: int,
-    metric: str,
-    resolution: float,
-    seed: int,
-) -> np.ndarray:
-    """Run neighbors + Leiden in the current process."""
-    payload = (np.asarray(mat), int(k), str(metric), float(resolution), int(seed))
-    return _leiden_labels_compute(
-        payload[0],
-        k=payload[1],
-        metric=payload[2],
-        resolution=payload[3],
-        seed=payload[4],
-    )
-
-
 @dataclass
 class LeidenCache:
-    """Thread-safe cache for neighbors graphs and Leiden cluster labels."""
+    """Thread-safe cache for Leiden cluster labels keyed by matrix identity."""
 
     _labels: dict[tuple[int, str, int, float, int], np.ndarray] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)

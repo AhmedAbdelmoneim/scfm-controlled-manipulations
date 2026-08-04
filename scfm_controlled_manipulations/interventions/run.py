@@ -1,0 +1,349 @@
+from __future__ import annotations
+
+# Pin BLAS/OpenMP to 1 thread before numpy/scipy load (via anndata/scanpy).
+from scfm_controlled_manipulations.common.compute_env import apply_thread_limits
+
+apply_thread_limits(threads_per_process=1)
+
+from collections.abc import Mapping
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import gc
+import logging
+import multiprocessing as mp
+from pathlib import Path
+from typing import Any
+
+import anndata as ad
+import scanpy as sc
+
+from scfm_controlled_manipulations.common.io import (
+    intervention_id,
+    manipulation_path,
+    manipulations_dir,
+)
+from scfm_controlled_manipulations.common.qc import filter_zero_count_cells
+from scfm_controlled_manipulations.interventions.sweep import expand_intervention_specs
+from scfm_controlled_manipulations.precheck.gene_metadata import require_gene_metadata
+
+from . import REGISTRY
+
+logger = logging.getLogger(__name__)
+_WORKER_ADATA: ad.AnnData | None = None
+
+_H5AD_COMPRESSION = "gzip"
+
+
+def _configure_logging(level: str = "INFO") -> None:
+    class _FlushingStreamHandler(logging.StreamHandler):
+        def emit(self, record: logging.LogRecord) -> None:
+            super().emit(record)
+            self.flush()
+
+    handler = _FlushingStreamHandler()
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s [%(processName)s] %(name)s: %(message)s")
+    )
+    logging.basicConfig(
+        level=getattr(logging, level.upper(), logging.INFO),
+        handlers=[handler],
+        force=True,
+    )
+    for dependency_logger in ("httpx", "httpcore", "biothings", "biothings.client", "mygene"):
+        logging.getLogger(dependency_logger).setLevel(logging.WARNING)
+
+
+def refresh_count_metadata(adata: ad.AnnData) -> None:
+    """Refresh count-derived QC metadata after an intervention changes ``adata.X``."""
+    sc.pp.calculate_qc_metrics(adata, percent_top=None, inplace=True)
+    adata.obs["n_counts"] = adata.obs["total_counts"]
+    adata.obs["n_genes"] = adata.obs["n_genes_by_counts"]
+
+
+def slim_manipulated_adata(adata: ad.AnnData) -> None:
+    """Drop large derived containers that are not needed for manipulated count files."""
+    preserved_uns = {}
+    if "scfm_intervention" in adata.uns:
+        preserved_uns["scfm_intervention"] = adata.uns["scfm_intervention"]
+
+    adata.layers.clear()
+    adata.obsm.clear()
+    adata.varm.clear()
+    adata.obsp.clear()
+    adata.varp.clear()
+    adata.uns.clear()
+    adata.uns.update(preserved_uns)
+    adata.raw = None
+
+
+def prepare_manipulated_adata(adata: ad.AnnData, options: Mapping[str, Any]) -> None:
+    """Apply final output invariants before writing a manipulated AnnData file."""
+    gene_name_column = str(options.get("gene_name_column", "gene_name"))
+    ensembl_id_column = str(options.get("ensembl_id_column", "ensembl_id"))
+    require_gene_metadata(
+        adata,
+        gene_name_column=gene_name_column,
+        ensembl_id_column=ensembl_id_column,
+    )
+    refresh_count_metadata(adata)
+    slim_manipulated_adata(adata)
+    adata.uns["scfm_pipeline"] = {
+        "qc_metadata_refreshed": True,
+        "slimmed_output": True,
+        "gene_name_column": gene_name_column,
+        "ensembl_id_column": ensembl_id_column,
+        "var_names": gene_name_column,
+    }
+
+
+def _output_options(config: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "gene_name_column": config.get("gene_name_column", "gene_name"),
+        "ensembl_id_column": config.get("ensembl_id_column", "ensembl_id"),
+        "hvg_n_top_genes": config.get("hvg_n_top_genes", 2000),
+        "overwrite": config.get("overwrite_manipulations", True),
+        "log_level": config.get("log_level", "INFO"),
+    }
+
+
+def _write_h5ad(adata: ad.AnnData, path: Path) -> None:
+    adata.write_h5ad(path, compression=_H5AD_COMPRESSION)
+
+
+def _format_spec(spec: Mapping[str, Any]) -> str:
+    return f"{spec['name']} {dict(spec.get('kwargs') or {})}"
+
+
+def _write_reference_h5ad(
+    adata_in: ad.AnnData,
+    manip_dir: Path,
+    output_options: Mapping[str, Any],
+) -> None:
+    out_path = manip_dir / "reference.h5ad"
+    if out_path.exists() and not output_options.get("overwrite", True):
+        logger.info("Skipping existing reference.h5ad at %s", out_path)
+        return
+
+    reference = adata_in.copy()
+    prepare_manipulated_adata(reference, output_options)
+    reference.uns["scfm_reference"] = {"source": "input_h5ad"}
+    _write_h5ad(reference, out_path)
+    logger.info("Wrote reference h5ad to %s", out_path)
+
+
+def _write_hvg_file(
+    adata_in: ad.AnnData,
+    manip_dir: Path,
+    output_options: Mapping[str, Any],
+) -> None:
+    out_path = manip_dir / "hvg.txt"
+    if out_path.exists() and not output_options.get("overwrite", True):
+        logger.info("Skipping existing hvg.txt at %s", out_path)
+        return
+
+    gene_name_column = str(output_options.get("gene_name_column", "gene_name"))
+    n_top_genes = min(int(output_options.get("hvg_n_top_genes", 2000)), adata_in.n_vars)
+    if n_top_genes < 1:
+        raise ValueError("Cannot compute HVGs for an AnnData object with zero genes")
+
+    if (
+        adata_in.raw is not None
+        and adata_in.raw.shape == adata_in.shape
+        and adata_in.raw.n_vars == adata_in.n_vars
+    ):
+        x_hvg = adata_in.raw.X
+        logger.info("HVG selection using adata.raw.X (counts layer)")
+    else:
+        x_hvg = adata_in.X
+        logger.info("HVG selection using adata.X")
+
+    hvg_adata = ad.AnnData(
+        X=x_hvg,
+        var=adata_in.var[[gene_name_column]].copy(),
+    )
+    sc.pp.highly_variable_genes(
+        hvg_adata,
+        flavor="seurat_v3",
+        n_top_genes=n_top_genes,
+        inplace=True,
+    )
+
+    hvg_var = hvg_adata.var[hvg_adata.var["highly_variable"]].copy()
+    if "highly_variable_rank" in hvg_var:
+        hvg_var = hvg_var.sort_values("highly_variable_rank")
+    gene_names = hvg_var[gene_name_column].astype(str).tolist()
+    out_path.write_text("\n".join(gene_names) + "\n", encoding="utf-8")
+    logger.info("Wrote %d seurat_v3 HVGs to %s", len(gene_names), out_path)
+
+
+def _write_embedding_inputs(
+    adata_in: ad.AnnData,
+    manip_dir: Path,
+    output_options: Mapping[str, Any],
+) -> None:
+    _write_reference_h5ad(adata_in, manip_dir, output_options)
+    _write_hvg_file(adata_in, manip_dir, output_options)
+
+
+def _apply_and_write_manipulation(
+    adata_in: ad.AnnData,
+    results_dir: Path,
+    manip_dir: Path,
+    spec: Mapping[str, Any],
+    seed: int | None,
+    output_options: Mapping[str, Any],
+) -> dict[str, Any]:
+    name = str(spec["name"])
+    kwargs = dict(spec.get("kwargs") or {})
+    iid = intervention_id(name, kwargs)
+    out_path = manipulation_path(results_dir, iid, manip_dir)
+    if out_path.exists() and not output_options.get("overwrite", True):
+        logger.debug("Skipping existing manipulation %s at %s", iid, out_path)
+        return {
+            "intervention_id": iid,
+            "name": name,
+            "kwargs": kwargs,
+            "path": str(out_path),
+            "status": "skipped",
+        }
+
+    logger.debug("Applying intervention %s kwargs=%s", name, kwargs)
+    cls = REGISTRY[name]
+    intervention = cls(**kwargs)
+    out = intervention.apply(adata_in, seed=seed)
+    prepare_manipulated_adata(out, output_options)
+    _write_h5ad(out, out_path)
+    logger.debug("Wrote manipulation %s to %s", iid, out_path)
+    return {
+        "intervention_id": iid,
+        "name": name,
+        "kwargs": kwargs,
+        "path": str(out_path),
+        "status": "written",
+    }
+
+
+def _load_input_adata(input_path: Path | str, options: Mapping[str, Any]) -> ad.AnnData:
+    adata = ad.read_h5ad(input_path)
+    require_gene_metadata(
+        adata,
+        gene_name_column=str(options.get("gene_name_column", "gene_name")),
+        ensembl_id_column=str(options.get("ensembl_id_column", "ensembl_id")),
+    )
+    filter_zero_count_cells(adata)
+    return adata
+
+
+def _init_worker_adata(input_path: str, options: Mapping[str, Any]) -> None:
+    global _WORKER_ADATA
+
+    apply_thread_limits(threads_per_process=1)
+    _configure_logging(str(options.get("log_level", "INFO")))
+    logger.debug("Worker loading input AnnData from %s", input_path)
+    _WORKER_ADATA = _load_input_adata(input_path, options)
+    logger.debug(
+        "Worker loaded input AnnData with %d cells and %d genes",
+        _WORKER_ADATA.n_obs,
+        _WORKER_ADATA.n_vars,
+    )
+
+
+def _apply_and_write_manipulation_worker(task: Mapping[str, Any]) -> dict[str, Any]:
+    if _WORKER_ADATA is None:
+        raise RuntimeError("Worker AnnData was not initialized")
+
+    return _apply_and_write_manipulation(
+        _WORKER_ADATA,
+        Path(task["results_dir"]),
+        Path(task["manip_dir"]),
+        task["spec"],
+        task["seed"],
+        task["output_options"],
+    )
+
+
+def _log_manipulation_progress(done: int, total: int, result: Mapping[str, Any]) -> None:
+    logger.info(
+        "Completed %d/%d: %s %s %s -> %s",
+        done,
+        total,
+        result["status"],
+        result["intervention_id"],
+        _format_spec({"name": result["name"], "kwargs": result["kwargs"]}),
+        result["path"],
+    )
+
+
+def _prepare_reference_phase(
+    input_path: Path,
+    manip_dir: Path,
+    output_options: Mapping[str, Any],
+) -> ad.AnnData:
+    """Load prepared input, write reference + HVG."""
+    logger.info("Loading input AnnData from %s", input_path)
+    adata_in = _load_input_adata(input_path, output_options)
+    logger.info("Loaded input AnnData with %d cells and %d genes", adata_in.n_obs, adata_in.n_vars)
+    _write_embedding_inputs(adata_in, manip_dir, output_options)
+    return adata_in
+
+
+def run_manipulate(config: dict[str, Any]) -> None:
+    """Apply each configured intervention and write ``manipulations/{intervention_id}.h5ad``."""
+    input_path = Path(config["input_h5ad"])
+    results_dir = Path(config["results_dir"])
+    manip_dir = manipulations_dir(results_dir, config.get("manipulations_dir"))
+    seed = config.get("seed")
+    output_options = _output_options(config)
+    specs = expand_intervention_specs(config["interventions"])
+    workers = max(1, int(config.get("manipulation_workers", 1)))
+
+    manip_dir.mkdir(parents=True, exist_ok=True)
+
+    logger.info(
+        "Starting manipulation run: %d total variants with %d workers",
+        len(specs),
+        workers,
+    )
+    logger.info(
+        "Input=%s results_dir=%s manipulations_dir=%s",
+        input_path,
+        results_dir,
+        manip_dir,
+    )
+    if workers == 1:
+        adata_in = _prepare_reference_phase(input_path, manip_dir, output_options)
+        for index, spec in enumerate(specs, start=1):
+            result = _apply_and_write_manipulation(
+                adata_in, results_dir, manip_dir, spec, seed, output_options
+            )
+            _log_manipulation_progress(index, len(specs), result)
+        logger.info("Finished manipulation run: %d/%d variants complete", len(specs), len(specs))
+        return
+
+    logger.info("Launching %d manipulation workers", workers)
+    adata_in = _prepare_reference_phase(input_path, manip_dir, output_options)
+    try:
+        del adata_in
+    finally:
+        gc.collect()
+
+    tasks = [
+        {
+            "results_dir": str(results_dir),
+            "manip_dir": str(manip_dir),
+            "spec": spec,
+            "seed": seed,
+            "output_options": output_options,
+        }
+        for spec in specs
+    ]
+    with ProcessPoolExecutor(
+        max_workers=workers,
+        mp_context=mp.get_context("spawn"),
+        initializer=_init_worker_adata,
+        initargs=(str(input_path), output_options),
+    ) as executor:
+        futures = [executor.submit(_apply_and_write_manipulation_worker, task) for task in tasks]
+        for done, future in enumerate(as_completed(futures), start=1):
+            result = future.result()
+            _log_manipulation_progress(done, len(specs), result)
+    logger.info("Finished manipulation run: %d/%d variants complete", len(specs), len(specs))

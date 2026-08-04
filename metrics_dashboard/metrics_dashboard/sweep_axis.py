@@ -7,14 +7,6 @@ import pandas as pd
 
 from metrics_dashboard.config import PARAM_KEYS
 
-# Canonical order for gene_shuffle variant sweeps (not alphabetical).
-GENE_SHUFFLE_VARIANT_ORDER: tuple[str, ...] = (
-    "chromosome_control",
-    "chromosome",
-    "stratified",
-    "random",
-)
-
 
 def _numeric_sort_key(value: str) -> float:
     try:
@@ -36,9 +28,6 @@ def ordered_param_values(
     key = param_key
     if key is None and intervention_name:
         key = PARAM_KEYS.get(intervention_name)
-    if key == "variant" or intervention_name == "gene_shuffle":
-        order = {v: i for i, v in enumerate(GENE_SHUFFLE_VARIANT_ORDER)}
-        return sorted(uniq, key=lambda v: order.get(v, len(order) + 1))
     numeric = all(_numeric_sort_key(v) != float("inf") for v in uniq)
     if numeric:
         return sorted(uniq, key=_numeric_sort_key)
@@ -46,8 +35,7 @@ def ordered_param_values(
 
 
 def sweep_is_numeric(values: pd.Series, *, intervention_name: str | None = None) -> bool:
-    if intervention_name == "gene_shuffle":
-        return False
+    del intervention_name  # unused; kept for call-site compatibility
     uniq = [str(v) for v in values.dropna().unique()]
     if not uniq:
         return True

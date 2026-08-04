@@ -10,8 +10,6 @@ from plotly.subplots import make_subplots
 from metrics_dashboard.config import (
     MODEL_LABELS,
     MODEL_ORDER,
-    SET3_COLLAPSE_YLABEL,
-    SET3_SHIFT_YLABEL,
     model_palette,
 )
 from metrics_dashboard.labels import (
@@ -19,7 +17,6 @@ from metrics_dashboard.labels import (
     manipulation_label,
     param_axis_label,
 )
-from metrics_dashboard.plot_helpers import prepend_reference_points
 from metrics_dashboard.style import streamlit_is_dark
 from metrics_dashboard.sweep_axis import sweep_x_positions
 from metrics_dashboard.transforms import Set1MainLayout, Set2RnxLayout, sort_models, std_bounds
@@ -339,77 +336,5 @@ def plot_set2_rnx_curves_plotly(
         width=min(260 * scale * ncols + 140, 3600),
         legend=_legend_top(),
         margin=dict(t=90, b=60, l=50, r=30),
-    )
-    return fig
-
-
-def plot_set3_row_plotly(
-    collapse_df: pd.DataFrame,
-    shift_df: pd.DataFrame,
-    manipulations: list[str],
-    models: list[str],
-    *,
-    scale: float = 1.0,
-) -> go.Figure:
-    ncols = max(1, len(manipulations))
-    fig = make_subplots(
-        rows=2,
-        cols=ncols,
-        subplot_titles=[manipulation_label(m) for m in manipulations] + [""] * ncols,
-        vertical_spacing=0.12,
-        horizontal_spacing=0.06,
-        shared_yaxes="rows",
-    )
-    palette = model_palette(models)
-    ref_collapse = collapse_df[
-        collapse_df["intervention_name"].isin({"reference"})
-        | (collapse_df["param_key"] == "reference")
-    ]
-    ref_shift = shift_df[
-        shift_df["intervention_name"].isin({"reference"})
-        | (shift_df["param_key"] == "reference")
-    ]
-    row_titles = [SET3_COLLAPSE_YLABEL, SET3_SHIFT_YLABEL]
-    legend_shown = False
-
-    for ci, intervention in enumerate(manipulations):
-        for row_idx, (df, ref_df, ylab) in enumerate(
-            (
-                (collapse_df, ref_collapse, row_titles[0]),
-                (shift_df, ref_shift, row_titles[1]),
-            ),
-            start=1,
-        ):
-            cell = df[df["intervention_name"] == intervention]
-            cell = prepend_reference_points(cell, ref_df, models)
-            _add_sweep_traces(
-                fig,
-                cell,
-                x_col="param_value",
-                models=models,
-                palette=palette,
-                row=row_idx,
-                col=ci + 1,
-                show_legend=not legend_shown,
-                intervention_name=intervention,
-            )
-            legend_shown = True
-            if ci == 0:
-                fig.update_yaxes(title_text=ylab, row=row_idx, col=ci + 1)
-            if row_idx == 2:
-                fig.update_xaxes(
-                    title_text=param_axis_label(intervention_name=intervention),
-                    row=row_idx,
-                    col=ci + 1,
-                )
-            else:
-                fig.update_xaxes(showticklabels=False, row=row_idx, col=ci + 1)
-
-    fig.update_layout(
-        template=_plotly_template(),
-        height=min(340 * scale * 2 + 60, 2000),
-        width=min(280 * scale * ncols + 100, 3200),
-        legend=_legend_top(),
-        margin=dict(t=90, b=60),
     )
     return fig

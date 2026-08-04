@@ -154,14 +154,13 @@ def _valid_trajectory_inputs(
     embedding: Any,
     obs_df: pd.DataFrame,
     trajectory_key: str,
-) -> tuple[np.ndarray, np.ndarray, pd.Index]:
+) -> tuple[np.ndarray, np.ndarray]:
     emb = _as_dense_embedding(embedding).astype(np.float64, copy=False)
     trajectory = pd.to_numeric(obs_df[trajectory_key], errors="coerce").to_numpy(dtype=np.float64)
     valid = np.isfinite(trajectory) & np.all(np.isfinite(emb), axis=1)
     emb = emb[valid]
     ref = trajectory[valid].astype(int)
-    obs_names = obs_df.index[valid]
-    return emb, ref, obs_names
+    return emb, ref
 
 
 def compute_trajectory_reference_rows(
@@ -178,14 +177,13 @@ def compute_trajectory_reference_rows(
     n_neighbors: int,
     n_dcs: int,
     n_permutations: int,
-    extra: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Compute reference-only trajectory metric rows for one model embedding."""
     if trajectory_key not in obs_df.columns:
         logger.warning("trajectory column %r not found in reference obs; skipping", trajectory_key)
         return []
 
-    emb, ref, _obs_names = _valid_trajectory_inputs(
+    emb, ref = _valid_trajectory_inputs(
         embedding=mat,
         obs_df=obs_df,
         trajectory_key=trajectory_key,
@@ -224,8 +222,6 @@ def compute_trajectory_reference_rows(
         "n_permutations": int(n_permutations),
         "n_cells_total": int(obs_df.shape[0]),
     }
-    if extra:
-        common_extra.update(extra)
     return [
         make_metric_row(
             dataset_id=dataset_id,

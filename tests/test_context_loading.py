@@ -17,7 +17,7 @@ from scfm_controlled_manipulations.evaluation.context import (
     load_model_context,
 )
 from scfm_controlled_manipulations.evaluation.data import dense_embedding_aligned_to_obs
-from scfm_controlled_manipulations.io import embedding_path
+from scfm_controlled_manipulations.common.io import embedding_path
 
 
 class ContextLoadingTest(unittest.TestCase):
@@ -86,7 +86,6 @@ class ContextLoadingTest(unittest.TestCase):
             bundle = load_intervention_bundle(
                 dataset_ctx=dataset_ctx,
                 model_ctx=model_ctx,
-                results_dir=root / "results",
                 embeddings_root=root / "embeddings",
                 model="pca",
                 intervention_id=iid,
@@ -112,14 +111,12 @@ class ContextLoadingTest(unittest.TestCase):
             bundle = load_intervention_bundle(
                 dataset_ctx=dataset_ctx,
                 model_ctx=model_ctx,
-                results_dir=root / "results",
                 embeddings_root=root / "embeddings",
                 model="pca",
                 intervention_id=iid,
             )
             self.assertEqual(bundle.emb_ref.shape, (7, 3))
             self.assertEqual(bundle.emb_man.shape, (7, 3))
-            self.assertFalse(bundle.uses_full_reference)
             self.assertEqual(bundle.obs.index.tolist(), subset_obs_names)
 
     def test_load_model_context_subsets_reference_within_threshold(self) -> None:
@@ -147,7 +144,6 @@ class ContextLoadingTest(unittest.TestCase):
             bundle = load_intervention_bundle(
                 dataset_ctx=dataset_ctx,
                 model_ctx=model_ctx,
-                results_dir=root / "results",
                 embeddings_root=root / "embeddings",
                 model="pca",
                 intervention_id=iid,
@@ -177,14 +173,12 @@ class ContextLoadingTest(unittest.TestCase):
             bundle = load_intervention_bundle(
                 dataset_ctx=dataset_ctx,
                 model_ctx=model_ctx,
-                results_dir=root / "results",
                 embeddings_root=root / "embeddings",
                 model="pca",
                 intervention_id=iid,
             )
             self.assertEqual(bundle.emb_ref.shape, (7, 3))
             self.assertEqual(bundle.emb_man.shape, (7, 3))
-            self.assertFalse(bundle.uses_full_reference)
 
 
 if __name__ == "__main__":

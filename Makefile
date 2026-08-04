@@ -10,21 +10,16 @@ PYTHON_INTERPRETER = python
 # COMMANDS                                                                      #
 #################################################################################
 
-
 ## Install Python dependencies
 .PHONY: requirements
 requirements:
 	uv sync
-	
-
-
 
 ## Delete all compiled Python files
 .PHONY: clean
 clean:
 	find . -type f -name "*.py[co]" -delete
 	find . -type d -name "__pycache__" -delete
-
 
 ## Lint using ruff (use `make format` to do formatting)
 .PHONY: lint
@@ -38,10 +33,6 @@ format:
 	uv run ruff check --fix .
 	uv run ruff format .
 
-
-
-
-
 ## Set up Python interpreter environment
 .PHONY: create_environment
 create_environment:
@@ -49,9 +40,6 @@ create_environment:
 	@echo ">>> New uv virtual environment created. Activate with:"
 	@echo ">>> Windows: .\\\\.venv\\\\Scripts\\\\activate"
 	@echo ">>> Unix/macOS: source ./.venv/bin/activate"
-	
-
-
 
 #################################################################################
 # PROJECT RULES                                                                 #
@@ -59,20 +47,58 @@ create_environment:
 
 CONFIG ?= configs/default.yaml
 
+## Prepare input h5ad(s): gene_name / ensembl_id columns + symbol var_names
+## Usage: make precheck INPUT=file.h5ad [OUTPUT=out.h5ad | IN_PLACE=1]
+##    or: make precheck INPUT_DIR=dir/ [OUTPUT_DIR=out/ | IN_PLACE=1]
+.PHONY: precheck
+precheck:
+	@if [ -n "$(INPUT)" ]; then \
+		if [ -n "$(IN_PLACE)" ]; then \
+			uv run python -m scfm_controlled_manipulations.precheck --input "$(INPUT)" --in-place; \
+		elif [ -n "$(OUTPUT)" ]; then \
+			uv run python -m scfm_controlled_manipulations.precheck --input "$(INPUT)" --output "$(OUTPUT)"; \
+		else \
+			echo "Usage: make precheck INPUT=file.h5ad OUTPUT=out.h5ad  OR  IN_PLACE=1"; exit 1; \
+		fi; \
+	elif [ -n "$(INPUT_DIR)" ]; then \
+		if [ -n "$(IN_PLACE)" ]; then \
+			uv run python -m scfm_controlled_manipulations.precheck --input-dir "$(INPUT_DIR)" --in-place; \
+		elif [ -n "$(OUTPUT_DIR)" ]; then \
+			uv run python -m scfm_controlled_manipulations.precheck --input-dir "$(INPUT_DIR)" --output-dir "$(OUTPUT_DIR)"; \
+		else \
+			echo "Usage: make precheck INPUT_DIR=dir/ OUTPUT_DIR=out/  OR  IN_PLACE=1"; exit 1; \
+		fi; \
+	else \
+		echo "Usage: make precheck INPUT=file.h5ad ...  OR  INPUT_DIR=dir/ ..."; exit 1; \
+	fi
+
 ## Run interventions on input_h5ad (writes results/manipulations/*.h5ad)
 .PHONY: manipulate
 manipulate:
-	uv run python -m scfm_controlled_manipulations.pipeline manipulate --config $(CONFIG)
+	uv run python -m scfm_controlled_manipulations manipulate --config $(CONFIG)
+
+## Embed manipulations with reference-fit PCA → embeddings_root/pca/pca_*.h5ad
+.PHONY: embed-pca
+embed-pca:
+	uv run python scripts/embed_pca.py --config $(CONFIG)
+
+## End-to-end demo on checked-in dendritic_cells (precheck → manipulate → PCA → evaluate)
+.PHONY: demo
+demo:
+	@mkdir -p demo/out
+	$(MAKE) precheck INPUT=demo/data/dendritic_cells.h5ad OUTPUT=demo/out/dendritic_cells.prepared.h5ad
+	$(MAKE) manipulate CONFIG=demo/demo.yaml
+	$(MAKE) embed-pca CONFIG=demo/demo.yaml
+	$(MAKE) evaluate CONFIG=demo/demo.yaml
+	@test -s demo/out/results/evaluation/pca_metrics.csv || \
+		(echo "ERROR: demo/out/results/evaluation/pca_metrics.csv missing or empty"; exit 1)
+	@echo "Demo OK → demo/out/results/evaluation/pca_metrics.csv"
+	@wc -l demo/out/results/evaluation/pca_metrics.csv
 
 ## Paired structure metrics (embedding vs reference) into results_dir/evaluation
 .PHONY: evaluate
 evaluate:
 	@scripts/run_evaluate.sh $(CONFIG)
-
-## Run generated per-dataset evaluations, continuing after individual failures
-.PHONY: evaluate-generated
-evaluate-generated:
-	@scripts/run_generated_evaluations.sh
 
 ## Reference-only scIB bio/batch metrics into results_dir/evaluation/{model}_scib_metrics.csv
 .PHONY: evaluate-scib
@@ -84,46 +110,15 @@ evaluate-scib:
 evaluate-trajectory:
 	@scripts/run_evaluate_trajectory.sh $(CONFIG)
 
-## Reference-only enabled benchmarks across all datasets (foreground; pass ARGS="--dry-run")
-.PHONY: evaluate-reference-benchmarks
-evaluate-reference-benchmarks:
-	@scripts/run_reference_benchmarks.sh --config $(CONFIG) $(ARGS)
-
 ## Reference-fit UMAP coordinates for every model/manipulation (Parquet under results_dir/umap)
 .PHONY: umap
 umap:
 	@scripts/run_umap.sh $(CONFIG)
 
-## Run UMAP for all generated manipulation_embeddings configs (pass ARGS via env vars)
-.PHONY: umap-all
-umap-all:
-	@scripts/run_generated_umaps.sh
-
-## Profile evaluate on a synthetic fixture (see scripts/benchmark_eval.py)
-.PHONY: benchmark-eval
-benchmark-eval:
-	uv run python scripts/benchmark_eval.py --config configs/experiments/atlases.yaml
-
-## Validate manipulation h5ads for embedding (raw counts in X, gene/Ensembl metadata)
-.PHONY: validate-embed-inputs
-validate-embed-inputs:
-	uv run python scripts/validate_embed_inputs.py \
-		--dir "$(or $(MANIPULATIONS_DIR),$(CURDIR)/results/manipulations)" \
-		$(if $(CONFIG),--config $(CONFIG),) \
-		$(if $(FM_REPO),--fm-repo $(FM_REPO),) \
-		$(if $(MODELS),--models $(MODELS),) \
-		$(foreach spec,$(GENE_LIST),--gene-list $(spec)) \
-		$(foreach spec,$(MIN_INTERSECTION_GENES),--min-intersection-genes $(spec))
-
 ## Run unit tests
 .PHONY: test
 test:
 	PYTHONPATH=metrics_dashboard uv run python -m unittest discover -s tests -v
-
-## Fast synthetic smoke-run for evaluate pipeline
-.PHONY: smoke-eval
-smoke-eval:
-	uv run python scripts/benchmark_eval.py --config configs/experiments/atlases.yaml --n-cells 200 --n-genes 400 --emb-dim 32 --max-interventions 1
 
 ## Export minimal Parquet dashboard bundles from SCEval dataset tree(s)
 .PHONY: export-dashboard-bundle
@@ -135,9 +130,7 @@ export-dashboard-bundle:
 ## Streamlit metrics dashboard (metrics_dashboard/)
 .PHONY: dashboard
 dashboard:
-	uv run --directory metrics_dashboard streamlit run Metrics.py
-
-
+	uv run --directory metrics_dashboard streamlit run Home.py
 
 #################################################################################
 # Self Documenting Commands                                                     #

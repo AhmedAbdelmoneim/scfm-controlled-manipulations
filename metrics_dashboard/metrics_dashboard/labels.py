@@ -20,7 +20,6 @@ MANIPULATION_LABELS: dict[str, str] = {
     "gene_dropout": "Gene dropout",
     "poisson_resampling": "Poisson resampling",
     "local_smoothing": "Local smoothing",
-    "gene_shuffle": "Gene shuffle",
 }
 
 PARAM_AXIS_LABELS: dict[str, str] = {
@@ -28,7 +27,6 @@ PARAM_AXIS_LABELS: dict[str, str] = {
     "gene_dropout": "Dropout rate",
     "poisson_resampling": "Iterations",
     "local_smoothing": "k",
-    "gene_shuffle": "Variant",
 }
 
 PARAM_KEY_LABELS: dict[str, str] = {
@@ -36,7 +34,6 @@ PARAM_KEY_LABELS: dict[str, str] = {
     "dropout_rate": "Dropout rate",
     "iterations": "Iterations",
     "k": "k",
-    "variant": "Variant",
 }
 
 RNX_HTML = "R<sub>NX</sub>"
@@ -77,6 +74,22 @@ def derive_dataset_label(dataset_id: str) -> str:
     return dataset_id.replace("_", " ")
 
 
+def assign_dataset_labels(datasets: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy with ``dataset`` and ``dataset_label`` from ``test-datasets.csv`` schema."""
+    frame = datasets.copy()
+    if "Dataset Name" in frame.columns and "dataset" not in frame.columns:
+        frame = frame.rename(columns={"Dataset Name": "dataset"})
+
+    if "Friendly Name" in frame.columns:
+        friendly = frame["Friendly Name"].fillna("").astype(str).str.strip()
+        friendly = friendly.mask(friendly.eq("nan"), "")
+    else:
+        friendly = pd.Series([""] * len(frame), index=frame.index)
+    derived = frame["dataset"].astype(str).map(derive_dataset_label)
+    frame["dataset_label"] = friendly.where(friendly.ne(""), derived)
+    return frame
+
+
 def _test_datasets_csv() -> Path | None:
     root = bundle_root().parent.parent
     candidate = root / "data" / "test-datasets.csv"
@@ -88,18 +101,8 @@ def dataset_label_map() -> dict[str, str]:
     path = _test_datasets_csv()
     if path is None:
         return {}
-    frame = pd.read_csv(path)
-    if "Dataset Name" not in frame.columns:
-        return {}
-    ids = frame["Dataset Name"].astype(str)
-    if "Friendly Name" in frame.columns:
-        friendly = frame["Friendly Name"].fillna("").astype(str).str.strip()
-        friendly = friendly.mask(friendly.eq("nan"), "")
-    else:
-        friendly = pd.Series([""] * len(frame))
-    derived = ids.map(derive_dataset_label)
-    labels = friendly.where(friendly.ne(""), derived)
-    return dict(zip(ids, labels, strict=False))
+    labeled = assign_dataset_labels(pd.read_csv(path))
+    return labeled.set_index("dataset")["dataset_label"].astype(str).to_dict()
 
 
 def dataset_label(dataset_id: str) -> str:

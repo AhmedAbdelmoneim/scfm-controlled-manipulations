@@ -4,7 +4,7 @@ import anndata as ad
 import numpy as np
 import scipy.sparse as sp
 
-from scfm_controlled_manipulations.base import Intervention
+from .base import Intervention
 
 
 class Downsample(Intervention):
@@ -33,8 +33,6 @@ class Downsample(Intervention):
             self.name: {
                 "fraction": self.fraction,
                 "seed": seed,
-                "median_counts_before": float(np.median(np.asarray(X.sum(axis=1)).flatten())),
-                "median_counts_after": float(np.median(np.asarray(out.X.sum(axis=1)).flatten())),
             }
         }
         return out

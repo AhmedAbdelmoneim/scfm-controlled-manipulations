@@ -1,8 +1,0 @@
-{
-  "dataset_id": "dynverse__D20a__hematopoiesis-gates_olsson",
-  "n_cells": 316,
-  "n_genes": 3205,
-  "n_cell_types": 8,
-  "n_batches": 0,
-  "cell_type_column": "cell_type"
-}

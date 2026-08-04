@@ -8,7 +8,7 @@ import scanpy as sc
 import scipy.sparse as sp
 from sklearn.neighbors import NearestNeighbors
 
-from scfm_controlled_manipulations.base import Intervention
+from .base import Intervention
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +73,6 @@ class LocalSmoothing(Intervention):
 
         out = adata.copy()
         out.X = sp.csr_matrix(smoothed_counts)
-        # Save operator in .uns for the equivariance metric
         out.uns["scfm_intervention"] = {
             self.name: {
                 "k": k,
@@ -81,10 +80,6 @@ class LocalSmoothing(Intervention):
                 "n_pcs": n_components,
                 "requested_n_pcs": self.n_pcs,
                 "seed": seed,
-                "operator_indptr": S.indptr.tolist(),
-                "operator_indices": S.indices.tolist(),
-                "operator_data": S.data.tolist(),
-                "operator_shape": list(S.shape),
             }
         }
         return out

@@ -1,0 +1,75 @@
+# End-to-end demo on checked-in dendritic_cells (Villani / GSE94820 via scEval).
+# Paths are relative to the repository root.
+#
+#   make demo
+#
+# Writes under demo/out/ (gitignored).
+
+input_h5ad: demo/out/dendritic_cells.prepared.h5ad
+embeddings_root: demo/out/embeddings
+manipulations_dir: null
+results_dir: demo/out/results
+seed: 42
+log_level: INFO
+
+manipulation_workers: 2
+overwrite_manipulations: true
+gene_name_column: gene_name
+ensembl_id_column: ensembl_id
+hvg_n_top_genes: 2000
+
+# Slim intervention grid so the demo finishes in a few minutes.
+interventions:
+  - name: local_smoothing
+    kwargs:
+      k: [15]
+      n_pcs: 30
+  - name: downsample
+    kwargs:
+      fraction: [0.5, 0.8]
+  - name: gene_dropout
+    kwargs:
+      dropout_rate: [0.2, 0.5]
+  - name: poisson_resampling
+    kwargs:
+      iterations: [1]
+
+reference_intervention_id: reference
+
+models: [pca]
+
+# PCA embedding (scripts/embed_pca.py / make embed-pca)
+pca_n_comps: 50
+
+evaluation:
+  distance_metrics: [euclidean]
+  leiden_k: 15
+  leiden_resolutions: [0.5, 1.0]
+
+  cell_type_col: celltype
+  batch_col: batch
+  dataset_id: dendritic_cells
+
+  evaluation_workers: 2
+  evaluation_worker_threads: 1
+  scib_benchmark_n_jobs: 1
+
+  scib_enable_bio: true
+  scib_enable_batch: true
+  trajectory_key: trajectory
+  trajectory_n_neighbors: 15
+  trajectory_n_dcs: 10
+  trajectory_n_permutations: 10
+
+  reference_min_cell_coverage: 0.99
+  max_missing_reference_cells: 10
+
+  structure_n_permutations: 10
+
+  umap_n_neighbors: 15
+  umap_min_dist: 0.3
+  umap_metric: euclidean
+  umap_n_components: 2
+  umap_pca_preprocess_dims: 50
+  umap_procrustes_align: true
+  umap_workers: 2

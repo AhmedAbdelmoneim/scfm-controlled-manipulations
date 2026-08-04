@@ -12,8 +12,8 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
-from scfm_controlled_manipulations.io import embedding_path, manipulation_path, manipulations_dir
-from scfm_controlled_manipulations.sweep_config import expand_intervention_specs
+from scfm_controlled_manipulations.common.io import embedding_path, manipulation_path, manipulations_dir
+from scfm_controlled_manipulations.interventions.sweep import expand_intervention_specs
 
 
 class PathLayoutTest(unittest.TestCase):
@@ -28,10 +28,10 @@ class PathLayoutTest(unittest.TestCase):
             ref_emb,
             Path("/data/embeddings/geneformer/geneformer_reference.h5ad"),
         )
-        man = manipulation_path("/data/results", "gene_shuffle_d9d8843bc9e3")
+        man = manipulation_path("/data/results", "downsample_d9d8843bc9e3")
         self.assertEqual(
             man,
-            Path("/data/results/manipulations/gene_shuffle_d9d8843bc9e3.h5ad"),
+            Path("/data/results/manipulations/downsample_d9d8843bc9e3.h5ad"),
         )
         self.assertEqual(
             manipulations_dir("/data/results", "/data/manipulations"),
@@ -39,17 +39,17 @@ class PathLayoutTest(unittest.TestCase):
         )
         custom_man = manipulation_path(
             "/data/results",
-            "gene_shuffle_d9d8843bc9e3",
+            "downsample_d9d8843bc9e3",
             "/data/manipulations",
         )
         self.assertEqual(
             custom_man,
-            Path("/data/manipulations/gene_shuffle_d9d8843bc9e3.h5ad"),
+            Path("/data/manipulations/downsample_d9d8843bc9e3.h5ad"),
         )
 
     def test_run_evaluate_skips_model_with_missing_reference_embedding(self) -> None:
         from scfm_controlled_manipulations.evaluation.run import run_evaluate
-        from scfm_controlled_manipulations.io import intervention_id
+        from scfm_controlled_manipulations.common.io import intervention_id
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -110,21 +110,23 @@ class LeidenMpSafetyTest(unittest.TestCase):
         self.assertEqual(kw["flavor"], "igraph")
         self.assertIn("n_iterations", kw)
 
-    def test_leiden_labels_runs_in_process(self) -> None:
+    def test_leiden_labels_without_cache_delegates(self) -> None:
         from unittest import mock
 
         import numpy as np
 
-        from scfm_controlled_manipulations.evaluation.leiden_cache import leiden_labels_for_matrix
+        from scfm_controlled_manipulations.evaluation.metrics_clustering import run_leiden_labels
 
         mat = np.random.default_rng(0).standard_normal((40, 8)).astype(np.float32)
         fake_labels = np.array(["0", "1"] * 20)
 
         with mock.patch(
-            "scfm_controlled_manipulations.evaluation.leiden_cache._leiden_labels_compute",
+            "scfm_controlled_manipulations.evaluation.metrics_clustering.leiden_labels_for_matrix",
             return_value=fake_labels,
         ) as compute:
-            out = leiden_labels_for_matrix(mat, k=5, metric="euclidean", resolution=0.5, seed=0)
+            out = run_leiden_labels(
+                mat, k=5, metric="euclidean", resolution=0.5, seed=0, leiden_cache=None
+            )
 
         self.assertTrue(np.array_equal(out, fake_labels))
         compute.assert_called_once()
@@ -154,33 +156,22 @@ class CellBatchMetricsTest(unittest.TestCase):
             obs=obs,
         )
 
-    @staticmethod
-    def _write_counts_fixture(tmp: Path, *, n: int, intervention_id: str) -> None:
-        manip_dir = tmp / "manipulations"
-        manip_dir.mkdir(parents=True)
-        rng = np.random.default_rng(11)
-        counts = sp.csr_matrix(rng.poisson(1, (n, 20)).astype(np.float32))
-        ad.AnnData(X=counts).write_h5ad(manip_dir / f"{intervention_id}.h5ad")
-
     def test_benchmarker_to_rows_flattens_categories(self) -> None:
-        from scib_metrics.benchmark._core import _METRIC_TYPE
-
-        from scfm_controlled_manipulations.evaluation.metrics_cell_batch import (
+        from scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch import (
             BATCH_CATEGORY,
             BIO_CATEGORY,
             _benchmarker_to_rows,
         )
 
+        # Shape returned by Benchmarker.get_results(min_max_scale=False, clean_names=False).
         results = pd.DataFrame(
             {
-                "embedding": [0.4, 0.5, 0.6],
-                _METRIC_TYPE: [
-                    "Bio conservation",
-                    "Batch correction",
-                    "Bio conservation",
-                ],
+                "silhouette_label": [0.4, "Bio conservation"],
+                "ilisi_knn": [0.5, "Batch correction"],
+                "graph_connectivity": [0.6, "Batch correction"],
+                "Total": [0.5, "Aggregate score"],
             },
-            index=["silhouette_label", "ilisi_knn", "graph_connectivity"],
+            index=["embedding", "Metric Type"],
         )
         rows = _benchmarker_to_rows(
             results,
@@ -194,57 +185,50 @@ class CellBatchMetricsTest(unittest.TestCase):
         )
         categories = {row["metric_category"] for row in rows}
         self.assertEqual(categories, {BIO_CATEGORY, BATCH_CATEGORY})
+        self.assertEqual({row["metric_name"] for row in rows}, {
+            "silhouette_label",
+            "ilisi_knn",
+            "graph_connectivity",
+        })
 
     def test_skips_when_columns_missing(self) -> None:
-        from scfm_controlled_manipulations.evaluation.data import load_manipulation_counts
-        from scfm_controlled_manipulations.evaluation.metrics_cell_batch import (
+        from scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch import (
             compute_cell_batch_reference_rows,
         )
 
         bundle = self._toy_bundle()
-        with tempfile.TemporaryDirectory() as tmp:
-            results_dir = Path(tmp)
-            self._write_counts_fixture(results_dir, n=80, intervention_id="reference")
-            rows = compute_cell_batch_reference_rows(
-                counts=load_manipulation_counts(results_dir, "reference"),
-                mat=bundle.emb_ref,
-                obs_df=bundle.obs,
-                space_label="embedding_reference",
-                dataset_id="toy",
-                model="m",
-                intervention_id="reference",
-                intervention_name="reference",
-                seed=0,
-                cell_type_col=None,
-                batch_col="batch",
-                n_cells=80,
-                enable_bio=True,
-                enable_batch=False,
-            )
-            self.assertEqual(rows, [])
+        rows = compute_cell_batch_reference_rows(
+            mat=bundle.emb_ref,
+            obs_df=bundle.obs,
+            space_label="embedding_reference",
+            dataset_id="toy",
+            model="m",
+            intervention_id="reference",
+            intervention_name="reference",
+            seed=0,
+            cell_type_col=None,
+            batch_col="batch",
+            n_cells=80,
+            enable_bio=True,
+            enable_batch=False,
+        )
+        self.assertEqual(rows, [])
 
     def test_bio_only_uses_dummy_batch_metadata(self) -> None:
         from unittest import mock
 
-        from scfm_controlled_manipulations.evaluation.data import load_manipulation_counts
-        from scfm_controlled_manipulations.evaluation.metrics_cell_batch import (
+        from scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch import (
             compute_cell_batch_reference_rows,
         )
 
         bundle = self._toy_bundle(n=20)
         obs = bundle.obs[["cell_type"]].copy()
         fake_rows = [{"metric_category": "bio_conservation_metrics"}]
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch(
-                "scfm_controlled_manipulations.evaluation.metrics_cell_batch._run_benchmarker_rows",
-                return_value=fake_rows,
-            ) as run_benchmark,
-        ):
-            results_dir = Path(tmp)
-            self._write_counts_fixture(results_dir, n=20, intervention_id="reference")
+        with mock.patch(
+            "scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch._run_benchmarker_rows",
+            return_value=fake_rows,
+        ) as run_benchmark:
             rows = compute_cell_batch_reference_rows(
-                counts=load_manipulation_counts(results_dir, "reference"),
                 mat=bundle.emb_ref[:20],
                 obs_df=obs,
                 space_label="embedding_reference",
@@ -269,25 +253,18 @@ class CellBatchMetricsTest(unittest.TestCase):
     def test_batch_only_uses_dummy_cell_type_metadata(self) -> None:
         from unittest import mock
 
-        from scfm_controlled_manipulations.evaluation.data import load_manipulation_counts
-        from scfm_controlled_manipulations.evaluation.metrics_cell_batch import (
+        from scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch import (
             compute_cell_batch_reference_rows,
         )
 
         bundle = self._toy_bundle(n=20)
         obs = bundle.obs[["batch"]].copy()
         fake_rows = [{"metric_category": "batch_correction_metrics"}]
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch(
-                "scfm_controlled_manipulations.evaluation.metrics_cell_batch._run_benchmarker_rows",
-                return_value=fake_rows,
-            ) as run_benchmark,
-        ):
-            results_dir = Path(tmp)
-            self._write_counts_fixture(results_dir, n=20, intervention_id="reference")
+        with mock.patch(
+            "scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch._run_benchmarker_rows",
+            return_value=fake_rows,
+        ) as run_benchmark:
             rows = compute_cell_batch_reference_rows(
-                counts=load_manipulation_counts(results_dir, "reference"),
                 mat=bundle.emb_ref[:20],
                 obs_df=obs,
                 space_label="embedding_reference",
@@ -312,8 +289,7 @@ class CellBatchMetricsTest(unittest.TestCase):
     def test_reference_rows_use_reference_intervention_id(self) -> None:
         from unittest import mock
 
-        from scfm_controlled_manipulations.evaluation.data import load_manipulation_counts
-        from scfm_controlled_manipulations.evaluation.metrics_cell_batch import (
+        from scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch import (
             compute_cell_batch_reference_rows,
         )
 
@@ -332,17 +308,11 @@ class CellBatchMetricsTest(unittest.TestCase):
                 "seed": 0,
             }
         ]
-        with (
-            tempfile.TemporaryDirectory() as tmp,
-            mock.patch(
-                "scfm_controlled_manipulations.evaluation.metrics_cell_batch._run_benchmarker_rows",
-                return_value=fake_rows,
-            ),
+        with mock.patch(
+            "scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch._run_benchmarker_rows",
+            return_value=fake_rows,
         ):
-            results_dir = Path(tmp)
-            self._write_counts_fixture(results_dir, n=60, intervention_id="reference")
             rows = compute_cell_batch_reference_rows(
-                counts=load_manipulation_counts(results_dir, "reference"),
                 mat=bundle.emb_ref,
                 obs_df=bundle.obs,
                 space_label="embedding_reference",
@@ -360,40 +330,35 @@ class CellBatchMetricsTest(unittest.TestCase):
         self.assertEqual(rows[0]["space"], "embedding_reference")
 
     def test_scib_benchmark_returns_finite_values(self) -> None:
-        from scfm_controlled_manipulations.evaluation.data import load_manipulation_counts
-        from scfm_controlled_manipulations.evaluation.metrics_cell_batch import (
+        from scfm_controlled_manipulations.evaluation.metrics_scib_cell_batch import (
             compute_cell_batch_reference_rows,
         )
 
         bundle = self._toy_bundle(n=200)
-        with tempfile.TemporaryDirectory() as tmp:
-            results_dir = Path(tmp)
-            self._write_counts_fixture(results_dir, n=200, intervention_id="reference")
-            rows = compute_cell_batch_reference_rows(
-                counts=load_manipulation_counts(results_dir, "reference"),
-                mat=bundle.emb_ref,
-                obs_df=bundle.obs,
-                space_label="embedding_reference",
-                dataset_id="toy",
-                model="m",
-                intervention_id="reference",
-                intervention_name="reference",
-                seed=0,
-                cell_type_col="cell_type",
-                batch_col="batch",
-                n_cells=200,
-            )
-            metric_names = {row["metric_name"] for row in rows}
-            self.assertIn("silhouette_label", metric_names)
-            self.assertIn("ilisi_knn", metric_names)
-            values = [row["value_mean"] for row in rows]
-            finite = sum(1 for v in values if np.isfinite(v))
-            self.assertGreater(finite, 0)
+        rows = compute_cell_batch_reference_rows(
+            mat=bundle.emb_ref,
+            obs_df=bundle.obs,
+            space_label="embedding_reference",
+            dataset_id="toy",
+            model="m",
+            intervention_id="reference",
+            intervention_name="reference",
+            seed=0,
+            cell_type_col="cell_type",
+            batch_col="batch",
+            n_cells=200,
+        )
+        metric_names = {row["metric_name"] for row in rows}
+        self.assertIn("silhouette_label", metric_names)
+        self.assertIn("ilisi_knn", metric_names)
+        values = [row["value_mean"] for row in rows]
+        finite = sum(1 for v in values if np.isfinite(v))
+        self.assertGreater(finite, 0)
 
 
 class FilterZeroCountCellsTest(unittest.TestCase):
     def test_removes_zero_count_cells_and_logs_count(self) -> None:
-        from scfm_controlled_manipulations.qc import filter_zero_count_cells
+        from scfm_controlled_manipulations.common.qc import filter_zero_count_cells
 
         X = sp.csr_matrix(
             [
@@ -408,7 +373,7 @@ class FilterZeroCountCellsTest(unittest.TestCase):
         self.assertEqual(list(adata.obs["cell_id"]), ["a", "c"])
 
     def test_noop_when_all_nonzero(self) -> None:
-        from scfm_controlled_manipulations.qc import filter_zero_count_cells
+        from scfm_controlled_manipulations.common.qc import filter_zero_count_cells
 
         adata = ad.AnnData(X=sp.csr_matrix([[1.0, 2.0], [3.0, 0.0]]))
         kept = filter_zero_count_cells(adata)
@@ -416,7 +381,7 @@ class FilterZeroCountCellsTest(unittest.TestCase):
         self.assertEqual(adata.n_obs, 2)
 
     def test_uses_raw_counts_when_present(self) -> None:
-        from scfm_controlled_manipulations.qc import filter_zero_count_cells
+        from scfm_controlled_manipulations.common.qc import filter_zero_count_cells
 
         X = np.array([[-1.0, 0.0], [2.0, 3.0]], dtype=np.float32)
         raw = ad.AnnData(sp.csr_matrix([[5.0, 0.0], [1.0, 2.0]]))
@@ -470,14 +435,7 @@ class StructureMetricsTest(unittest.TestCase):
         self.assertIn("rnx", payload)
         self.assertGreater(len(payload["rnx"]), 0)
 
-        twonn = df[
-            (df["space"] == "embedding")
-            & (df["metric_name"] == "intrinsic_dim_twonn")
-            & (df["side"] == "ref")
-        ]
-        self.assertTrue(np.isfinite(float(twonn.iloc[0]["value_mean"])))
-
-    def test_null_subsample_uses_all_cells(self) -> None:
+    def test_null_uses_all_cells(self) -> None:
         import json
 
         from scfm_controlled_manipulations.evaluation.metrics_structure import (
@@ -496,7 +454,6 @@ class StructureMetricsTest(unittest.TestCase):
             intervention_id="iid",
             intervention_name="noise",
             seed=0,
-            distance_correlation_subsample_n=None,
             structure_n_permutations=3,
         )
         curve = df[df["metric_name"] == "rnx_curve"].iloc[0]
@@ -511,7 +468,8 @@ class StructureMetricsTest(unittest.TestCase):
         )
 
         rng = np.random.default_rng(1)
-        ref = rng.standard_normal((40, 8))
+        n_cells = 40
+        ref = rng.standard_normal((n_cells, 8))
         man = ref + rng.normal(0.0, 0.05, size=ref.shape)
         bundle = type("Bundle", (), {"emb_ref": ref, "emb_man": man})()
         n_perms = 5
@@ -522,17 +480,16 @@ class StructureMetricsTest(unittest.TestCase):
             intervention_id="iid",
             intervention_name="noise",
             seed=1,
-            distance_correlation_subsample_n=30,
             structure_n_permutations=n_perms,
         )
         self.assertNotIn("null_values", df.columns)
-        self.assertEqual(set(nulls["metric_name"]), {"distcorr", "viscore_local_sp", "viscore_global_sp"})
-        self.assertEqual(len(nulls), 3)
+        self.assertEqual(set(nulls["metric_name"]), {"distcorr"})
+        self.assertEqual(len(nulls), 1)
         for _, row in nulls.iterrows():
             values = np.asarray(row["null_values"], dtype=np.float64)
             self.assertEqual(len(values), n_perms)
             self.assertEqual(int(row["n_permutations"]), n_perms)
-            self.assertEqual(int(row["n_cells_null"]), 30)
+            self.assertEqual(int(row["n_cells_null"]), n_cells)
             self.assertTrue(np.all(np.isfinite(values)))
 
         # Identity geometry: observed near perfect, null draws typically lower
@@ -544,7 +501,6 @@ class StructureMetricsTest(unittest.TestCase):
             intervention_id="iid",
             intervention_name="identity",
             seed=2,
-            distance_correlation_subsample_n=30,
             structure_n_permutations=n_perms,
         )
         obs_dc = float(
@@ -557,47 +513,60 @@ class StructureMetricsTest(unittest.TestCase):
         self.assertGreater(obs_dc, 0.99)
         self.assertLess(float(np.mean(null_dc)), obs_dc)
 
+    def test_distcorr_nulls_match_naive_permutation(self) -> None:
+        """Optimized DistCorr nulls match re-center-each-time reference."""
+        from scipy.spatial.distance import pdist, squareform
 
-class ClusteringMetricsNullTest(unittest.TestCase):
-    def test_leiden_nulls_match_perm_count_and_keys(self) -> None:
-        from scfm_controlled_manipulations.evaluation.metrics_clustering import (
-            compute_clustering_metrics,
+        from scfm_controlled_manipulations.evaluation.metrics_structure import (
+            _distcorr_components,
+            _distcorr_null_draws,
+            distcorr_from_distances,
         )
 
         rng = np.random.default_rng(0)
-        # Two clear clusters in ref; man matches ref
-        cluster = np.concatenate([np.zeros((25, 2)), np.ones((25, 2)) * 5.0], axis=0)
-        noise = rng.normal(0.0, 0.05, size=cluster.shape)
-        ref = cluster + noise
-        man = cluster + rng.normal(0.0, 0.05, size=cluster.shape)
-        bundle = type("Bundle", (), {"emb_ref": ref, "emb_man": man})()
-        n_perms = 4
-        df, nulls = compute_clustering_metrics(
-            bundle=bundle,
-            dataset_id="test",
-            model="pca",
-            intervention_id="iid",
-            intervention_name="clusters",
-            seed=0,
-            distance_metrics=["euclidean"],
-            k_values=[10],
-            leiden_resolutions=[0.5],
-            structure_n_permutations=n_perms,
-        )
-        self.assertEqual(len(df), 1)
-        self.assertEqual(len(nulls), 1)
-        self.assertNotIn("null_values", df.columns)
-        row = nulls.iloc[0]
-        values = np.asarray(row["null_values"], dtype=np.float64)
-        self.assertEqual(len(values), n_perms)
-        self.assertEqual(row["metric_name"], "leiden_ari")
-        self.assertEqual(row["distance_metric"], "euclidean")
-        self.assertEqual(int(row["k"]), 10)
-        self.assertAlmostEqual(float(row["resolution"]), 0.5)
-        obs = float(df.iloc[0]["value_mean"])
-        self.assertGreater(obs, float(np.mean(values)))
+        n_cells = 80
+        ref = rng.standard_normal((n_cells, 12))
+        man = ref + rng.normal(0.0, 0.15, size=ref.shape)
+        d_ref = squareform(pdist(ref))
+        d_man = squareform(pdist(man))
+        a, b, den = _distcorr_components(d_ref, d_man)
+        n_perms = 7
+        seed = 11
 
-    def test_n_permutations_zero_skips_nulls(self) -> None:
+        draws = _distcorr_null_draws(
+            a=a,
+            b=b,
+            den=den,
+            n_permutations=n_perms,
+            seed=seed,
+        )
+
+        rng_ref = np.random.default_rng(seed)
+        expected = np.empty(n_perms, dtype=np.float64)
+        for i in range(n_perms):
+            pi = rng_ref.permutation(n_cells)
+            expected[i] = distcorr_from_distances(d_ref, d_man[np.ix_(pi, pi)])
+
+        np.testing.assert_allclose(
+            draws,
+            expected.astype(np.float32),
+            rtol=0.0,
+            atol=0.0,
+        )
+
+    def test_viscore_identity_is_perfect(self) -> None:
+        import viscore
+
+        rng = np.random.default_rng(0)
+        ref = rng.standard_normal((40, 6))
+        score = viscore.score(ref, ref.copy())
+        self.assertAlmostEqual(float(score["Sl"]), 1.0, places=6)
+        self.assertAlmostEqual(float(score["Sg"]), 1.0, places=6)
+        self.assertTrue(np.allclose(np.asarray(score["RNX"]), 1.0))
+
+
+class ClusteringMetricsTest(unittest.TestCase):
+    def test_leiden_ari_identity_and_schema(self) -> None:
         from scfm_controlled_manipulations.evaluation.metrics_clustering import (
             compute_clustering_metrics,
         )
@@ -605,7 +574,7 @@ class ClusteringMetricsNullTest(unittest.TestCase):
         rng = np.random.default_rng(0)
         mat = rng.standard_normal((30, 4))
         bundle = type("Bundle", (), {"emb_ref": mat, "emb_man": mat.copy()})()
-        df, nulls = compute_clustering_metrics(
+        df = compute_clustering_metrics(
             bundle=bundle,
             dataset_id="test",
             model="pca",
@@ -613,13 +582,13 @@ class ClusteringMetricsNullTest(unittest.TestCase):
             intervention_name="identity",
             seed=0,
             distance_metrics=["euclidean"],
-            k_values=[5],
+            leiden_k=5,
             leiden_resolutions=[1.0],
-            structure_n_permutations=0,
         )
         self.assertEqual(len(df), 1)
-        self.assertTrue(nulls.empty)
+        self.assertEqual(df.iloc[0]["metric_name"], "leiden_ari")
         self.assertNotIn("null_values", df.columns)
+        self.assertAlmostEqual(float(df.iloc[0]["value_mean"]), 1.0, places=5)
 
 
 class EmbeddingAlignmentTest(unittest.TestCase):
@@ -669,7 +638,6 @@ class EmbeddingAlignmentTest(unittest.TestCase):
             adata,
             pd.Index(["c", "a"]),
             label="emb_ref",
-            allow_extra_cells=True,
         )
         np.testing.assert_allclose(aligned.ravel(), [3.0, 1.0])
 
@@ -731,225 +699,14 @@ class DistributionSummaryTest(unittest.TestCase):
         self.assertTrue(np.isnan(scalar.q25))
 
 
-class StatsShiftMetricsTest(unittest.TestCase):
-    def _toy_bundle(self):
-        from scfm_controlled_manipulations.evaluation.data import AlignedBundle
-
-        ref = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
-        man = ref + np.array([1.0, 0.0], dtype=np.float32)
-        return AlignedBundle(
-            emb_ref=ref.copy(),
-            emb_man=man.copy(),
-            obs=pd.DataFrame(index=["a", "b", "c"]),
-        )
-
-    def test_paired_shift_and_pairwise_cosine_metrics(self) -> None:
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            compute_embedding_shift,
-        )
-
-        bundle = self._toy_bundle()
-        df = compute_embedding_shift(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            ref_cache=None,
-            pairwise_max_pairs=None,
-        )
-        paired = df[
-            (df["metric_name"] == "paired_cell_l2_norm") & (df["space"] == "embedding")
-        ].iloc[0]
-        self.assertAlmostEqual(paired["value_mean"], 1.0, places=5)
-        cos_row = df[
-            (df["metric_name"] == "shift_pairwise_cosine") & (df["space"] == "embedding")
-        ].iloc[0]
-        self.assertAlmostEqual(cos_row["value_mean"], 1.0, places=5)
-        self.assertNotIn("shift_dot_with_mean", df["metric_name"].values)
-
-    def test_col_variance_distribution(self) -> None:
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            compute_embedding_stats,
-        )
-
-        bundle = self._toy_bundle()
-        df = compute_embedding_stats(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-        )
-        col_ref = df[
-            (df["metric_name"] == "col_variance_ref") & (df["space"] == "embedding")
-        ].iloc[0]
-        self.assertIn("value_q25", col_ref.index)
-        self.assertFalse(np.isnan(col_ref["value_mean"]))
-
-    def test_col_mean_distribution(self) -> None:
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            _col_means_dense,
-            compute_embedding_stats,
-        )
-
-        bundle = self._toy_bundle()
-        expected_means = _col_means_dense(bundle.emb_ref)
-        df = compute_embedding_stats(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-        )
-        col_ref = df[(df["metric_name"] == "col_mean_ref") & (df["space"] == "embedding")].iloc[0]
-        self.assertAlmostEqual(col_ref["value_mean"], float(np.mean(expected_means)), places=5)
-        self.assertFalse(np.isnan(col_ref["value_mean"]))
-
-    def test_reference_cache_idempotent(self) -> None:
-        from scfm_controlled_manipulations.evaluation.context import (
-            DatasetEvaluateContext,
-            ModelEvaluateContext,
-        )
-        from scfm_controlled_manipulations.evaluation.data import AlignedBundle
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            compute_embedding_shift,
-            compute_embedding_stats,
-        )
-        from scfm_controlled_manipulations.evaluation.reference_stats_shift import (
-            precompute_reference_stats_shift,
-        )
-
-        bundle = self._toy_bundle()
-        dataset_ctx = DatasetEvaluateContext(
-            obs=bundle.obs,
-            n_cells=3,
-        )
-        model_ctx = ModelEvaluateContext(emb_ref=bundle.emb_ref)
-        model_ctx.ref_stats_cache = precompute_reference_stats_shift(
-            model_ctx,
-            dataset_ctx,
-            seed=0,
-            pairwise_cell_subsample_n=3,
-            pairwise_max_pairs=None,
-        )
-
-        man2 = bundle.emb_man + np.array([0.0, 1.0], dtype=np.float32)
-        bundle2 = AlignedBundle(
-            emb_ref=bundle.emb_ref,
-            emb_man=man2,
-            obs=bundle.obs,
-        )
-
-        df1 = compute_embedding_stats(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            ref_cache=model_ctx.ref_stats_cache,
-        )
-        df2 = compute_embedding_stats(
-            bundle=bundle2,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i2",
-            intervention_name="n",
-            seed=0,
-            ref_cache=model_ctx.ref_stats_cache,
-        )
-        ref1 = df1[df1["metric_name"] == "mean_row_l2_norm_ref"]
-        ref2 = df2[df2["metric_name"] == "mean_row_l2_norm_ref"]
-        pd.testing.assert_frame_equal(
-            ref1.drop(columns=["intervention_id"]),
-            ref2.drop(columns=["intervention_id"]),
-        )
-
-        sh1 = compute_embedding_shift(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            ref_cache=model_ctx.ref_stats_cache,
-        )
-        sh2 = compute_embedding_shift(
-            bundle=bundle2,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i2",
-            intervention_name="n",
-            seed=0,
-            ref_cache=model_ctx.ref_stats_cache,
-        )
-        w1 = sh1[sh1["metric_name"] == "within_ref_pairwise_l2"]["value_mean"].values
-        w2 = sh2[sh2["metric_name"] == "within_ref_pairwise_l2"]["value_mean"].values
-        np.testing.assert_allclose(w1, w2)
-
-    def test_global_distance_correlation(self) -> None:
-        from scfm_controlled_manipulations.evaluation.metrics_stats_shift import (
-            compute_embedding_shift,
-            global_distance_correlation,
-        )
-
-        ref = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]], dtype=np.float64)
-        man = ref.copy()
-        self.assertAlmostEqual(
-            global_distance_correlation(ref, man, metric="euclidean"), 1.0, places=5
-        )
-        warped = man.copy()
-        warped[0] += np.array([2.0, 0.0], dtype=np.float64)
-        self.assertLess(global_distance_correlation(ref, warped, metric="euclidean"), 1.0)
-
-        bundle = self._toy_bundle()
-        df = compute_embedding_shift(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            distance_correlation_subsample_n=3,
-            distance_metrics=["euclidean"],
-        )
-        dist_rows = df[df["metric_name"] == "global_distance_correlation"]
-        self.assertEqual(len(dist_rows), 1)
-        self.assertEqual(dist_rows.iloc[0]["space"], "embedding")
-        self.assertTrue(np.isfinite(dist_rows.iloc[0]["value_mean"]))
-
-        df_all = compute_embedding_shift(
-            bundle=bundle,
-            dataset_id="toy",
-            model="m",
-            intervention_id="i1",
-            intervention_name="n",
-            seed=0,
-            distance_correlation_subsample_n=None,
-            distance_metrics=["euclidean"],
-        )
-        all_rows = df_all[df_all["metric_name"] == "global_distance_correlation"]
-        self.assertEqual(len(all_rows), 1)
-        self.assertTrue(np.isfinite(all_rows.iloc[0]["value_mean"]))
-
-
 class RunEvaluateScibTest(unittest.TestCase):
     def test_run_evaluate_scib_writes_separate_csv(self) -> None:
-        import sys
-
-        root = Path(__file__).resolve().parents[1]
-        if str(root) not in sys.path:
-            sys.path.insert(0, str(root))
-
-        from scripts.benchmark_eval import setup_fixture
+        from eval_fixtures import setup_fixture
 
         from scfm_controlled_manipulations.evaluation.run_scib import run_evaluate_scib
-        from scfm_controlled_manipulations.io import evaluation_scib_metrics_csv_path
+        from scfm_controlled_manipulations.common.io import evaluation_scib_metrics_csv_path
 
+        root = Path(__file__).resolve().parents[1]
         config_path = root / "configs" / "experiments" / "atlases.yaml"
         if not config_path.exists():
             config_path = root / "configs" / "default.yaml"
@@ -978,17 +735,12 @@ class RunEvaluateScibTest(unittest.TestCase):
             self.assertIn("batch_correction_metrics", categories)
 
     def test_run_evaluate_scib_uses_embedding_obs_directly(self) -> None:
-        import sys
-
-        root = Path(__file__).resolve().parents[1]
-        if str(root) not in sys.path:
-            sys.path.insert(0, str(root))
-
-        from scripts.benchmark_eval import setup_fixture
+        from eval_fixtures import setup_fixture
 
         from scfm_controlled_manipulations.evaluation.run_scib import run_evaluate_scib
-        from scfm_controlled_manipulations.io import evaluation_scib_metrics_csv_path
+        from scfm_controlled_manipulations.common.io import evaluation_scib_metrics_csv_path
 
+        root = Path(__file__).resolve().parents[1]
         config_path = root / "configs" / "experiments" / "atlases.yaml"
         if not config_path.exists():
             config_path = root / "configs" / "default.yaml"
@@ -1012,10 +764,8 @@ class RunEvaluateScibTest(unittest.TestCase):
 
             run_evaluate_scib(run_cfg)
             df = pd.read_csv(evaluation_scib_metrics_csv_path(run_cfg["results_dir"], "pca"))
-            self.assertEqual(set(df["n_cells_total"]), {79})
-            self.assertEqual(set(df["n_cells_used"]), {79})
-            self.assertEqual(set(df["missing_in_embedding"]), {0})
-            self.assertTrue(np.allclose(df["cell_coverage"].astype(float), 1.0))
+            self.assertEqual(set(df["n_cells"]), {79})
+            self.assertTrue((df["space"] == "embedding_reference").all())
 
 
 class TrajectoryMetricsTest(unittest.TestCase):
@@ -1064,17 +814,12 @@ class TrajectoryMetricsTest(unittest.TestCase):
 
 class RunEvaluateTrajectoryTest(unittest.TestCase):
     def test_run_evaluate_trajectory_writes_separate_csv(self) -> None:
-        import sys
-
-        root = Path(__file__).resolve().parents[1]
-        if str(root) not in sys.path:
-            sys.path.insert(0, str(root))
-
-        from scripts.benchmark_eval import setup_fixture
+        from eval_fixtures import setup_fixture
 
         from scfm_controlled_manipulations.evaluation.run_trajectory import run_evaluate_trajectory
-        from scfm_controlled_manipulations.io import evaluation_trajectory_metrics_csv_path
+        from scfm_controlled_manipulations.common.io import evaluation_trajectory_metrics_csv_path
 
+        root = Path(__file__).resolve().parents[1]
         config_path = root / "configs" / "experiments" / "atlases.yaml"
         if not config_path.exists():
             config_path = root / "configs" / "default.yaml"
@@ -1124,13 +869,7 @@ class RunEvaluateTrajectoryTest(unittest.TestCase):
 
 class ReferenceBenchmarksScriptTest(unittest.TestCase):
     def test_dataset_tasks_and_config_are_derived_from_csv_and_template(self) -> None:
-        import sys
-
-        root = Path(__file__).resolve().parents[1]
-        if str(root) not in sys.path:
-            sys.path.insert(0, str(root))
-
-        from scripts.run_reference_benchmarks import (
+        from reference_benchmark_helpers import (
             DatasetBenchmarkTask,
             build_dataset_config,
             load_dataset_tasks,
@@ -1193,18 +932,12 @@ class ReferenceBenchmarksScriptTest(unittest.TestCase):
         self.assertTrue(cfg["evaluation"]["scib_enable_batch"])
 
     def test_missing_reference_outputs_skips_existing_metric_csvs(self) -> None:
-        import sys
-
-        root = Path(__file__).resolve().parents[1]
-        if str(root) not in sys.path:
-            sys.path.insert(0, str(root))
-
-        from scripts.run_reference_benchmarks import (
+        from reference_benchmark_helpers import (
             DatasetBenchmarkTask,
             missing_reference_outputs,
         )
 
-        from scfm_controlled_manipulations.io import (
+        from scfm_controlled_manipulations.common.io import (
             evaluation_scib_metrics_csv_path,
             evaluation_trajectory_metrics_csv_path,
         )
@@ -1234,27 +967,12 @@ class ReferenceBenchmarksScriptTest(unittest.TestCase):
 
 
 class EvaluationConfigValidationTest(unittest.TestCase):
-    def test_null_distance_correlation_subsample_stays_none(self) -> None:
+    def test_leiden_k_override(self) -> None:
         from scfm_controlled_manipulations.evaluation.run import merge_evaluation_config
 
-        validated = merge_evaluation_config(
-            {
-                "evaluation": {
-                    "distance_correlation_subsample_n": None,
-                    "stats_shift_pairwise_cell_subsample_n": 500,
-                }
-            }
-        )
-        self.assertIsNone(validated["distance_correlation_subsample_n"])
-        self.assertEqual(validated["stats_shift_pairwise_cell_subsample_n"], 500)
-
-    def test_explicit_distance_correlation_subsample_preserved(self) -> None:
-        from scfm_controlled_manipulations.evaluation.run import merge_evaluation_config
-
-        validated = merge_evaluation_config(
-            {"evaluation": {"distance_correlation_subsample_n": 200}}
-        )
-        self.assertEqual(validated["distance_correlation_subsample_n"], 200)
+        validated = merge_evaluation_config({"evaluation": {"leiden_k": 20}})
+        self.assertEqual(validated["leiden_k"], 20)
+        self.assertNotIn("distance_correlation_subsample_n", validated)
 
 
 if __name__ == "__main__":

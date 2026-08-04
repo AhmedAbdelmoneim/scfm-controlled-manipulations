@@ -1,4 +1,5 @@
 # Paths are relative to cwd unless absolute.
+# Run `make precheck INPUT=...` on input_h5ad before manipulate (gene_name / ensembl_id / var_names).
 input_h5ad: <path to the input h5ad file>
 embeddings_root: <path to the embeddings root directory>
 manipulations_dir: null  # optional; defaults to results_dir/manipulations
@@ -10,16 +11,11 @@ log_level: INFO
 # Parallel workers speed up sweeps, but each worker holds one copy of the input AnnData in memory.
 manipulation_workers: 4
 overwrite_manipulations: true
-slim_manipulated_outputs: true
-h5ad_compression: gzip
 gene_name_column: gene_name
 ensembl_id_column: ensembl_id
 hvg_n_top_genes: 2000
 
 interventions:
-  # - name: gene_shuffle
-  #   kwargs:
-  #     variant: [random, chromosome, chromosome_control]
   - name: local_smoothing
     kwargs:
       k: [5, 10, 20, 50, 100]
@@ -43,41 +39,30 @@ models: [pca, scgpt, geneformer, scfoundation, scimilarity, scconcept]
 # scIB bio/batch metrics are separate: ``make evaluate-scib`` (reference embedding only).
 # Trajectory inference metrics are separate: ``make evaluate-trajectory`` (reference embedding only).
 evaluation:
-  k_values: [5, 15, 50]
   distance_metrics: [euclidean]
+  leiden_k: 15
   leiden_resolutions: [0.25, 0.5, 1.0, 2.0]
+
   cell_type_col: cell_type
   batch_col: batch
   dataset_id: null
-  # Process pool size. Workers load a bootstrap snapshot built in the main process (spawn).
+
   evaluation_workers: 8
-  # BLAS/sklearn threads for one-time reference setup in the main process (Leiden on reference).
-  evaluation_setup_threads: 1
-  # BLAS/sklearn threads inside each spawned worker during intervention metrics.
   evaluation_worker_threads: 1
-  # Within-ref / within-man pairwise spread only (cell subsample then all-pairs).
-  stats_shift_pairwise_cell_subsample_n: 500
-  stats_shift_pairwise_max_pairs: 10000
-  # Used by ``make evaluate-scib`` only (not ``make evaluate``).
   scib_benchmark_n_jobs: 1
+
   scib_enable_bio: true
   scib_enable_batch: true
-  # Used by ``make evaluate-trajectory`` only (not ``make evaluate``).
   trajectory_key: trajectory
   trajectory_n_neighbors: 15
   trajectory_n_dcs: 10
   trajectory_n_permutations: 10
-  # ``make evaluate`` only: allow reference/manipulation alignment when a few cells are absent
-  # from a model's reference embedding (subset to shared cells). Pass if either limit is met.
+
   reference_min_cell_coverage: 0.99
   max_missing_reference_cells: 10
-  # Structure metrics (ViScore / R_NX / distcorr) and global_distance_correlation:
-  # null = use all cells. Set an explicit integer to subsample. Independent of
-  # stats_shift_pairwise_cell_subsample_n above.
-  distance_correlation_subsample_n: null
-  # Permutation null draws for structure + Leiden ARI (100 matches prior 6.2-analysis runs).
+
   structure_n_permutations: 100
-  # Used by ``make umap`` only (reference-fit UMAP, transform each manipulation).
+
   umap_n_neighbors: 15
   umap_min_dist: 0.3
   umap_metric: euclidean
